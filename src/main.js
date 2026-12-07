@@ -1,0 +1,780 @@
+import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.91.0';
+import * as Y from 'https://esm.sh/yjs@13.6.27';
+
+const SUPABASE_URL = window.ARCHIVE_CONFIG?.supabaseUrl;
+const SUPABASE_KEY = window.ARCHIVE_CONFIG?.supabasePublishableKey;
+const MAX_CHARS = 200_000;
+const PAGE_SIZE = 50;
+const LOCAL_ORIGIN = Symbol('local-edit');
+const REMOTE_ORIGIN = Symbol('remote-update');
+const LOAD_ORIGIN = Symbol('database-load');
+const IDLE_AFTER_MS = 90_000;
+
+const WEBSITE_RELEASES = [
+  { version: 'v1.0.0', codename: 'Foundation', date: 'Initial build', status: 'released', summary: 'Authenticated shared workspace with collaborative editing and immutable revision snapshots.', items: ['Supabase Auth and member allow-list.', 'Yjs real-time document collaboration.', 'Version snapshots and restore history.'] },
+  { version: 'v1.1.0', codename: 'Resilience', date: '30 Nov 2026', status: 'released', summary: 'Improved Realtime stability and session handling.', items: ['Serialized browser auth-lock handling.', 'Realtime token synchronization and cached document channels.'] },
+  { version: 'v1.2.0', codename: 'Ledger', date: '1 Dec 2026', status: 'released', summary: 'Introduced named saves, revision browsing, and website release notes.', items: ['Named revision snapshots.', 'Revision comparison and restore-as-new-version workflow.', 'Dedicated UPDATES view.'] },
+  { version: 'v1.3.0', codename: 'Shared Library', date: 'In progress', status: 'upcoming', summary: 'A shared folder and document library with owner-based write permissions.', items: ['One-level shared folders and multiple documents.', 'Read-all, write-own access enforced by database policies.', 'Document Active / Archived and Trash / Restore lifecycle.'] },
+  { version: 'v1.4.0', codename: 'Release Ledger', date: 'Planned', status: 'upcoming', summary: 'Structured personal-development releases.', items: ['Beta / Released release states.', 'Added / Changed / Removed items with individual progress statuses.', 'Immutable published releases and release-level counts.'] },
+  { version: 'v1.5.0', codename: 'Presence', date: 'Planned', status: 'upcoming', summary: 'Presence indicators and later workspace refinements.', items: ['Online, idle, and offline member counts.', 'Future customization and synchronization settings.'] },
+];
+
+const $ = (id) => document.getElementById(id);
+const ui = Object.fromEntries([
+  'configError','authPanel','workspace','accountLine','accountLineTop','signOutBtn','authForm','email','password','authMessage','createAccountBtn','signInBtn',
+  'librarySidebar','trashPanel','folderList','folderCount','newFolderBtn','renameFolderBtn','deleteFolderBtn','documentCount','newDocumentBtn','documentSearch','documentList','trashViewBtn','trashCount','trashList',
+  'welcomePanel','editorWorkspace','documentBreadcrumb','documentName','documentOwner','documentStatus','documentUpdated','moveFolderSelect','archiveDocumentBtn','trashDocumentBtn','readOnlyNotice','archivedNotice',
+  'openReleaseComposerBtn','toggleHistoryBtn','releaseCount','docTitle','docBody','characterCount','draftState','releaseComposer','closeReleaseComposerBtn','releaseVersion','releaseTitle','releaseStatus','addReleaseItemBtn','releaseItemsEditor','releaseNotes','publishReleaseBtn',
+  'historyPanel','historyList','deleteAllReleasesBtn','closeHistoryBtn','revisionPreview','updatesPanel','updatesList','presenceSummary','presenceMembers'
+].map((id) => [id, $(id)]));
+
+const localLockTails = new Map();
+async function acquireAuthLock(name, acquireTimeout, fn) {
+  const prev = localLockTails.get(name) || Promise.resolve();
+  let releaseNext;
+  const current = new Promise((resolve) => { releaseNext = resolve; });
+  const tail = prev.catch(() => {}).then(() => current);
+  localLockTails.set(name, tail);
+  await prev.catch(() => {});
+  try {
+    if (typeof navigator !== 'undefined' && navigator.locks?.request) {
+      try { return await navigator.locks.request(name, { mode: 'exclusive', steal: false, ifAvailable: false }, fn); }
+      catch (error) { console.warn('Auth lock fallback:', error); return await fn(); }
+    }
+    return await fn();
+  } finally {
+    releaseNext();
+    if (localLockTails.get(name) === tail) localLockTails.delete(name);
+  }
+}
+
+let supabase;
+let session = null;
+let currentUser = null;
+let currentMember = null;
+let members = [];
+let membersById = new Map();
+let folders = [];
+let documents = [];
+let selectedFolderId = null;
+let activeDocumentId = null;
+let activeDocument = null;
+let active = null;
+let isOwner = false;
+let isSwitchingDoc = false;
+let viewingRevision = null;
+let revisions = [];
+let revisionOffset = 0;
+let libraryChannel = null;
+let presenceChannel = null;
+let presenceHeartbeat = null;
+let activityAt = Date.now();
+let lastPresenceTrackAt = 0;
+let selectedView = 'library';
+const docStates = new Map();
+
+function setAuthMessage(message, kind = 'muted') { ui.authMessage.textContent = message; ui.authMessage.className = `small ${kind}`; }
+function setDraftState(message, kind = '') { ui.draftState.textContent = message; ui.draftState.className = `draft-state ${kind}`; }
+function formatDate(value) {
+  if (!value) return '—';
+  return new Intl.DateTimeFormat(undefined, { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: true }).format(new Date(value));
+}
+function memberName(id) { return membersById.get(id) || (id === currentUser?.id ? (currentMember?.display_name || 'YOU') : 'ARCHIVE MEMBER'); }
+function escapeHtml(value) { return String(value ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+function setView(view) {
+  selectedView = view;
+  ui.welcomePanel.classList.toggle('hidden', view !== 'library' || !!activeDocument);
+  ui.editorWorkspace.classList.toggle('hidden', view !== 'library' || !activeDocument);
+  ui.updatesPanel.classList.toggle('hidden', view !== 'updates');
+  ui.trashPanel = $('trashPanel');
+  ui.trashPanel.classList.toggle('hidden', view !== 'trash');
+  document.querySelectorAll('.nav-tab').forEach((tab) => tab.classList.toggle('active', tab.dataset.view === view));
+  ui.librarySidebar.classList.toggle('dimmed', view !== 'library');
+  if (view === 'updates') renderUpdates();
+  if (view === 'trash') renderTrash();
+}
+
+function renderUpdates() {
+  ui.updatesList.innerHTML = '';
+  WEBSITE_RELEASES.forEach((release) => {
+    const card = document.createElement('article');
+    card.className = `update-card ${release.status}`;
+    card.innerHTML = `<div class="update-top"><h3>${escapeHtml(release.version)} · ${escapeHtml(release.codename)}</h3><span class="release-badge ${release.status}">${release.status === 'released' ? 'RELEASED' : 'UPCOMING'}</span><time>${escapeHtml(release.date)}</time></div><p>${escapeHtml(release.summary)}</p><ul>${release.items.map((item) => `<li>${escapeHtml(item)}</li>`).join('')}</ul>`;
+    ui.updatesList.append(card);
+  });
+}
+
+async function syncRealtimeToken() {
+  try {
+    const { data } = await supabase.auth.getSession();
+    session = data?.session || session;
+    if (session?.access_token && supabase.realtime?.setAuth) await supabase.realtime.setAuth(session.access_token);
+  } catch (error) { console.warn('Realtime token sync failed:', error); }
+}
+
+function markActivity() { activityAt = Date.now(); if (Date.now() - lastPresenceTrackAt > 5000) updatePresence(); }
+function updatePresence() {
+  if (!presenceChannel || !currentUser) return;
+  lastPresenceTrackAt = Date.now();
+  const idle = Date.now() - activityAt >= IDLE_AFTER_MS;
+  presenceChannel.track({ userId: currentUser.id, name: currentMember?.display_name || currentUser.email, state: idle ? 'idle' : 'online', activityAt, seenAt: Date.now() }).catch(() => {});
+  renderPresence();
+}
+function renderPresence() {
+  if (!presenceChannel) return;
+  const state = presenceChannel.presenceState();
+  const byUser = new Map();
+  Object.values(state).flat().forEach((peer) => {
+    if (!peer?.userId) return;
+    const prev = byUser.get(peer.userId);
+    if (!prev || Number(peer.seenAt || 0) > Number(prev.seenAt || 0)) byUser.set(peer.userId, peer);
+  });
+  let online = 0, idle = 0;
+  const list = [];
+  byUser.forEach((peer) => {
+    const stateName = Date.now() - Number(peer.activityAt || 0) >= IDLE_AFTER_MS ? 'idle' : (peer.state || 'online');
+    if (stateName === 'idle') idle++; else online++;
+    list.push({ name: peer.name || 'MEMBER', state: stateName });
+  });
+  const offline = Math.max(0, members.length - byUser.size);
+  ui.presenceSummary.innerHTML = `${online ? `<span class="presence-dot online"></span> ${online} ONLINE` : ''}${idle ? `<span class="presence-dot idle"></span> ${idle} IDLE` : ''}<span class="presence-dot offline"></span> ${offline} OFFLINE`;
+  ui.presenceMembers.innerHTML = list.map((peer) => `<span class="presence-member"><i class="presence-dot ${peer.state}"></i>${escapeHtml(peer.name)}</span>`).join('');
+}
+async function connectPresence() {
+  await syncRealtimeToken();
+  if (presenceChannel) { updatePresence(); return; }
+  presenceChannel = supabase.channel('archive:presence', { config: { private: true, presence: { key: currentUser.id } } });
+  presenceChannel.on('presence', { event: 'sync' }, renderPresence).on('presence', { event: 'join' }, renderPresence).on('presence', { event: 'leave' }, renderPresence);
+  await new Promise((resolve) => {
+    let done = false;
+    const timer = setTimeout(() => { if (!done) { done = true; resolve(); } }, 9000);
+    presenceChannel.subscribe((status) => {
+      if (status === 'SUBSCRIBED' && !done) { done = true; clearTimeout(timer); updatePresence(); resolve(); }
+    });
+  });
+  clearInterval(presenceHeartbeat);
+  presenceHeartbeat = setInterval(updatePresence, 20_000);
+}
+
+function bytesToBase64(bytes) {
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(binary);
+}
+function base64ToBytes(value) {
+  const binary = atob(value);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return bytes;
+}
+function replaceYText(ytext, nextValue) {
+  const previous = ytext.toString();
+  if (previous === nextValue) return;
+  let prefix = 0;
+  while (prefix < Math.min(previous.length, nextValue.length) && previous[prefix] === nextValue[prefix]) prefix++;
+  let suffix = 0;
+  while (suffix < previous.length - prefix && suffix < nextValue.length - prefix && previous[previous.length - 1 - suffix] === nextValue[nextValue.length - 1 - suffix]) suffix++;
+  const remove = previous.length - prefix - suffix;
+  const insert = nextValue.slice(prefix, nextValue.length - suffix);
+  if (remove) ytext.delete(prefix, remove);
+  if (insert) ytext.insert(prefix, insert);
+}
+function renderCurrentDocument() {
+  if (!active || viewingRevision) return;
+  if (ui.docTitle.value !== active.titleText.toString()) ui.docTitle.value = active.titleText.toString();
+  if (ui.docBody.value !== active.bodyText.toString()) ui.docBody.value = active.bodyText.toString();
+  ui.characterCount.textContent = `${active.bodyText.length.toLocaleString()} / ${MAX_CHARS.toLocaleString()} characters`;
+}
+function markUnsavedDraft(state = active) {
+  if (!state) return;
+  state.hasUnsavedDraft = true;
+  if (active === state) setDraftState('UNSAVED DRAFT · SYNCING', 'pending');
+  clearTimeout(state.persistTimer);
+  state.persistTimer = setTimeout(() => flushUpdates(state), 400);
+}
+function applyRemoteUpdate(state, encoded) {
+  if (!state?.ydoc || !encoded) return;
+  try {
+    Y.applyUpdate(state.ydoc, base64ToBytes(encoded), REMOTE_ORIGIN);
+  } catch (error) { console.error('Remote document update failed', error); }
+}
+async function fetchAllUpdates(documentId, state) {
+  let offset = 0;
+  while (true) {
+    const { data, error } = await supabase.from('archive_doc_updates').select('id,update_data').eq('document_id', documentId).order('id', { ascending: true }).range(offset, offset + 999);
+    if (error) throw error;
+    (data || []).forEach((row) => Y.applyUpdate(state.ydoc, base64ToBytes(row.update_data), LOAD_ORIGIN));
+    if (!data || data.length < 1000) break;
+    offset += 1000;
+  }
+}
+async function flushUpdates(state = active) {
+  if (!state || !state.pendingUpdates.length) return true;
+  clearTimeout(state.persistTimer);
+  const batch = state.pendingUpdates.splice(0);
+  const merged = Y.mergeUpdates(batch);
+  const { error } = await supabase.from('archive_doc_updates').insert({ document_id: state.id, update_data: bytesToBase64(merged) });
+  if (error) {
+    state.pendingUpdates.unshift(...batch);
+    console.error('Could not persist document updates', error);
+    if (active === state) setDraftState('SYNC FAILED · RETRYING', 'error');
+    clearTimeout(state.persistTimer);
+    state.persistTimer = setTimeout(() => flushUpdates(state), 2500);
+    return false;
+  }
+  if (Date.now() - (state.lastMetaTouchAt || 0) > 30_000) {
+    state.lastMetaTouchAt = Date.now();
+    supabase.from('archive_documents').update({ updated_at: new Date().toISOString() }).eq('id', state.id).then(({ error: touchError }) => { if (touchError) console.warn('Could not update document activity time:', touchError.message); });
+  }
+  if (active === state && !viewingRevision) setDraftState(state.hasUnsavedDraft ? 'UNSAVED DRAFT' : 'SAVED', state.hasUnsavedDraft ? 'pending' : 'ok');
+  return true;
+}
+function attachDocListeners(state) {
+  state.ydoc.on('update', (update, origin) => {
+    if (origin === LOAD_ORIGIN) return;
+    if (origin === REMOTE_ORIGIN) { if (active === state && !viewingRevision) renderCurrentDocument(); return; }
+    if (origin !== LOCAL_ORIGIN || !state.ready) return;
+    state.pendingUpdates.push(update.slice());
+    const encoded = bytesToBase64(update);
+    if (state.channel && state.subscribed) state.channel.send({ type: 'broadcast', event: 'yjs-update', payload: { update: encoded, sender: currentUser.id } }).catch(() => {});
+    if (active === state) { renderCurrentDocument(); markUnsavedDraft(state); markActivity(); }
+    else { state.hasUnsavedDraft = true; clearTimeout(state.persistTimer); state.persistTimer = setTimeout(() => flushUpdates(state), 400); }
+  });
+}
+function waitForSubscription(channel, timeout = 15000) {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const timer = setTimeout(() => { if (!settled) { settled = true; reject(new Error('Realtime connection timed out.')); } }, timeout);
+    channel.subscribe((status, error) => {
+      if (status === 'SUBSCRIBED' && !settled) { settled = true; clearTimeout(timer); resolve(); }
+      if (['CHANNEL_ERROR','TIMED_OUT','CLOSED'].includes(status) && !settled) { settled = true; clearTimeout(timer); reject(error || new Error(`Realtime ${status}`)); }
+    });
+  });
+}
+async function subscribeDocument(state, attempt = 0) {
+  await syncRealtimeToken();
+  if (state.channel) { try { await supabase.removeChannel(state.channel); } catch {} }
+  const channel = supabase.channel(`archive:${state.id}`, { config: { private: true, broadcast: { ack: true, self: false } } });
+  channel.on('broadcast', { event: 'yjs-update' }, ({ payload }) => { if (payload?.update) applyRemoteUpdate(state, payload.update); });
+  channel.on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'archive_doc_updates', filter: `document_id=eq.${state.id}` }, (payload) => { if (payload?.new?.update_data) applyRemoteUpdate(state, payload.new.update_data); });
+  channel.on('postgres_changes', { event: '*', schema: 'public', table: 'archive_doc_revisions', filter: `document_id=eq.${state.id}` }, () => { if (active === state) loadRevisions(true).catch(console.error); });
+  state.channel = channel;
+  try {
+    await waitForSubscription(channel);
+    state.subscribed = true;
+  } catch (error) {
+    state.subscribed = false;
+    try { await supabase.removeChannel(channel); } catch {}
+    state.channel = null;
+    if (attempt < 2) { await new Promise((resolve) => setTimeout(resolve, 400)); return subscribeDocument(state, attempt + 1); }
+    throw error;
+  }
+}
+
+async function loadLibrary() {
+  const [{ data: folderData, error: folderError }, { data: docData, error: docError }, { data: memberData, error: memberError }] = await Promise.all([
+    supabase.from('archive_folders').select('*').order('name'),
+    supabase.from('archive_documents').select('*').order('updated_at', { ascending: false }),
+    supabase.from('archive_members').select('email,display_name,user_id'),
+  ]);
+  if (folderError) throw folderError;
+  if (docError) throw docError;
+  if (memberError) throw memberError;
+  folders = folderData || [];
+  documents = docData || [];
+  members = memberData || [];
+  membersById = new Map(members.filter((m) => m.user_id).map((m) => [m.user_id, m.display_name]));
+  renderFolders();
+  renderDocumentList();
+  renderTrash();
+  if (selectedFolderId && !folders.some((f) => f.id === selectedFolderId)) selectedFolderId = null;
+}
+function renderFolders() {
+  ui.folderList.innerHTML = '';
+  ui.folderCount.textContent = folders.length;
+  folders.forEach((folder) => {
+    const count = documents.filter((d) => d.folder_id === folder.id && !d.trashed_at).length;
+    const button = document.createElement('button');
+    button.className = `folder-row ${selectedFolderId === folder.id ? 'selected' : ''}`;
+    button.innerHTML = `<span class="folder-icon">▰</span><span>${escapeHtml(folder.name)}</span><small>${count}</small>`;
+    button.addEventListener('click', () => { selectedFolderId = folder.id; renderFolders(); renderDocumentList(); ui.newDocumentBtn.disabled = false; });
+    ui.folderList.append(button);
+  });
+  const hasFolder = !!folders.length;
+  ui.renameFolderBtn.disabled = !selectedFolderId;
+  ui.deleteFolderBtn.disabled = !selectedFolderId;
+  ui.newDocumentBtn.disabled = !selectedFolderId;
+}
+function renderDocumentList() {
+  const query = ui.documentSearch.value.trim().toLowerCase();
+  const list = documents.filter((doc) => !doc.trashed_at && doc.folder_id === selectedFolderId && (!query || doc.title.toLowerCase().includes(query)));
+  ui.documentCount.textContent = list.length;
+  ui.documentList.innerHTML = '';
+  if (!selectedFolderId) { ui.documentList.innerHTML = '<div class="empty-state">Create or select a folder.</div>'; return; }
+  if (!list.length) { ui.documentList.innerHTML = '<div class="empty-state">No documents here yet.</div>'; return; }
+  list.forEach((doc) => {
+    const button = document.createElement('button');
+    button.className = `document-row ${activeDocumentId === doc.id ? 'selected' : ''}`;
+    button.innerHTML = `<span class="document-icon">▤</span><span class="document-row-copy"><strong>${escapeHtml(doc.title)}</strong><small>${escapeHtml(memberName(doc.owner_id))}${doc.status === 'archived' ? ' · ARCHIVED' : ''}</small></span>`;
+    button.addEventListener('click', () => openDocument(doc.id));
+    ui.documentList.append(button);
+  });
+}
+function renderTrash() {
+  if (!ui.trashList) return;
+  const trashed = documents.filter((doc) => doc.trashed_at && doc.owner_id === currentUser?.id);
+  ui.trashCount.textContent = trashed.length;
+  ui.trashList.innerHTML = '';
+  if (!trashed.length) { ui.trashList.innerHTML = '<div class="empty-state">Your trash is empty.</div>'; return; }
+  trashed.forEach((doc) => {
+    const row = document.createElement('article');
+    row.className = 'trash-row';
+    row.innerHTML = `<div><strong>${escapeHtml(doc.title)}</strong><small>${escapeHtml(folderName(doc.folder_id))} · moved ${formatDate(doc.trashed_at)}</small></div><div class="trash-actions"><button class="quiet restore-doc">RESTORE</button><button class="quiet danger-text delete-doc">DELETE PERMANENTLY</button></div>`;
+    row.querySelector('.restore-doc').addEventListener('click', () => restoreTrashedDocument(doc));
+    row.querySelector('.delete-doc').addEventListener('click', () => permanentlyDeleteDocument(doc));
+    ui.trashList.append(row);
+  });
+}
+function folderName(id) { return folders.find((f) => f.id === id)?.name || 'Unknown folder'; }
+function renderDocumentHeader() {
+  if (!activeDocument) return;
+  const folder = folderName(activeDocument.folder_id);
+  ui.documentBreadcrumb.textContent = `LIBRARY / ${folder.toUpperCase()}`;
+  ui.documentName.value = activeDocument.title;
+  ui.documentOwner.textContent = `OWNER · ${memberName(activeDocument.owner_id)}`;
+  ui.documentStatus.textContent = activeDocument.status.toUpperCase();
+  ui.documentStatus.className = `status-pill ${activeDocument.status}`;
+  ui.documentUpdated.textContent = `UPDATED · ${formatDate(activeDocument.updated_at)}`;
+  ui.archiveDocumentBtn.textContent = activeDocument.status === 'archived' ? 'REACTIVATE' : 'ARCHIVE';
+  ui.moveFolderSelect.innerHTML = folders.map((f) => `<option value="${f.id}">${escapeHtml(f.name)}</option>`).join('');
+  ui.moveFolderSelect.value = activeDocument.folder_id;
+  ui.moveFolderSelect.disabled = !isOwner;
+  ui.documentName.disabled = !isOwner;
+  ui.archiveDocumentBtn.disabled = !isOwner;
+  ui.trashDocumentBtn.disabled = !isOwner;
+  ui.readOnlyNotice.classList.toggle('hidden', isOwner);
+  ui.archivedNotice.classList.toggle('hidden', activeDocument.status !== 'archived');
+  const editable = isOwner && activeDocument.status === 'active';
+  ui.docTitle.readOnly = !editable;
+  ui.docBody.readOnly = !editable;
+  ui.openReleaseComposerBtn.disabled = !editable;
+  ui.deleteAllReleasesBtn.disabled = !isOwner;
+  ui.documentName.title = isOwner ? 'Rename document' : 'Document owner controls this name';
+}
+
+async function createFolder() {
+  const name = window.prompt('Name the shared folder:');
+  if (name === null || !name.trim()) return;
+  const { data, error } = await supabase.from('archive_folders').insert({ name: name.trim(), created_by: currentUser.id }).select('*').single();
+  if (error) { alert(`Could not create folder: ${error.message}`); return; }
+  await loadLibrary();
+  selectedFolderId = data.id;
+  renderFolders(); renderDocumentList();
+}
+async function renameFolder() {
+  const folder = folders.find((f) => f.id === selectedFolderId);
+  if (!folder) return;
+  const name = window.prompt('Rename shared folder:', folder.name);
+  if (name === null || !name.trim() || name.trim() === folder.name) return;
+  const { error } = await supabase.from('archive_folders').update({ name: name.trim(), updated_at: new Date().toISOString() }).eq('id', folder.id);
+  if (error) { alert(`Could not rename folder: ${error.message}`); return; }
+  await loadLibrary();
+}
+async function deleteFolder() {
+  const folder = folders.find((f) => f.id === selectedFolderId);
+  if (!folder) return;
+  if (documents.some((d) => d.folder_id === folder.id)) { alert('This folder is not empty. Move or permanently delete its documents first.'); return; }
+  if (!confirm(`Delete the empty shared folder “${folder.name}”?`)) return;
+  const { error } = await supabase.from('archive_folders').delete().eq('id', folder.id);
+  if (error) { alert(`Could not delete folder: ${error.message}`); return; }
+  selectedFolderId = null;
+  await loadLibrary();
+  setView('library');
+}
+async function createDocument() {
+  if (!selectedFolderId) return;
+  const title = window.prompt('Name the new document:', 'LIFE CHANGELOG');
+  if (title === null || !title.trim()) return;
+  const { data, error } = await supabase.from('archive_documents').insert({ title: title.trim(), display_name: title.trim(), owner_id: currentUser.id, folder_id: selectedFolderId, status: 'active' }).select('*').single();
+  if (error) { alert(`Could not create document: ${error.message}`); return; }
+  await loadLibrary();
+  await openDocument(data.id);
+}
+async function updateDocument(fields, successMessage = '') {
+  if (!activeDocument || !isOwner) return false;
+  const { data, error } = await supabase.from('archive_documents').update({ ...fields, updated_at: new Date().toISOString() }).eq('id', activeDocument.id).select('*').single();
+  if (error) { alert(`Could not update document: ${error.message}`); return false; }
+  activeDocument = data;
+  documents = documents.map((doc) => doc.id === data.id ? data : doc);
+  renderDocumentHeader(); renderFolders(); renderDocumentList();
+  if (successMessage) setDraftState(successMessage, 'ok');
+  return true;
+}
+async function moveDocument(folderId) {
+  if (!isOwner || !activeDocument || folderId === activeDocument.folder_id) return;
+  if (!await updateDocument({ folder_id: folderId }, 'MOVED')) ui.moveFolderSelect.value = activeDocument.folder_id;
+}
+async function toggleDocumentArchive() {
+  if (!isOwner || !activeDocument) return;
+  const next = activeDocument.status === 'archived' ? 'active' : 'archived';
+  if (next === 'archived' && !confirm(`Archive “${activeDocument.title}”? It will become read-only until reactivated.`)) return;
+  if (next === 'archived' && !await flushUpdates(active)) { alert('The latest edits have not synced yet. Try archiving again when sync succeeds.'); return; }
+  await updateDocument({ status: next });
+  if (activeDocument.status === 'archived') { ui.docTitle.readOnly = true; ui.docBody.readOnly = true; ui.openReleaseComposerBtn.disabled = true; }
+  else renderDocumentHeader();
+}
+async function moveDocumentToTrash() {
+  if (!isOwner || !activeDocument) return;
+  if (!confirm(`Move “${activeDocument.title}” to Trash? You can restore it later.`)) return;
+  const docId = activeDocument.id;
+  await flushUpdates(active);
+  const { error } = await supabase.from('archive_documents').update({ trashed_at: new Date().toISOString(), updated_at: new Date().toISOString() }).eq('id', docId);
+  if (error) { alert(`Could not move document to Trash: ${error.message}`); return; }
+  activeDocument = null; activeDocumentId = null; active = null; viewingRevision = null;
+  ui.editorWorkspace.classList.add('hidden'); ui.welcomePanel.classList.remove('hidden');
+  await loadLibrary(); setView('library');
+}
+async function restoreTrashedDocument(doc) {
+  if (!confirm(`Restore “${doc.title}” to ${folderName(doc.folder_id)}?`)) return;
+  const { error } = await supabase.from('archive_documents').update({ trashed_at: null, updated_at: new Date().toISOString() }).eq('id', doc.id);
+  if (error) { alert(`Could not restore document: ${error.message}`); return; }
+  await loadLibrary(); renderTrash(); setView('library');
+}
+async function permanentlyDeleteDocument(doc) {
+  if (!confirm(`Permanently delete “${doc.title}” and all its document updates and releases?`)) return;
+  if (!confirm(`FINAL CONFIRMATION: permanently delete “${doc.title}”? This cannot be undone.`)) return;
+  const { error } = await supabase.from('archive_documents').delete().eq('id', doc.id);
+  if (error) { alert(`Could not permanently delete document: ${error.message}`); return; }
+  const state = docStates.get(doc.id);
+  if (state) { if (state.channel) await supabase.removeChannel(state.channel); state.ydoc.destroy(); docStates.delete(doc.id); }
+  await loadLibrary(); renderTrash();
+}
+
+async function openDocument(documentId) {
+  if (isSwitchingDoc) return;
+  const doc = documents.find((item) => item.id === documentId);
+  if (!doc || doc.trashed_at) return;
+  isSwitchingDoc = true;
+  try {
+    if (active && active.id !== documentId) await flushUpdates(active);
+    activeDocument = doc;
+    activeDocumentId = documentId;
+    isOwner = doc.owner_id === currentUser.id;
+    selectedFolderId = doc.folder_id;
+    viewingRevision = null;
+    ui.revisionPreview.classList.add('hidden');
+    ui.historyPanel.classList.add('hidden');
+    ui.releaseComposer.classList.add('hidden');
+    renderDocumentHeader();
+    ui.welcomePanel.classList.add('hidden');
+    ui.editorWorkspace.classList.remove('hidden');
+    setView('library');
+    renderFolders(); renderDocumentList();
+
+    let state = docStates.get(documentId);
+    if (!state) {
+      const ydoc = new Y.Doc();
+      state = { id: documentId, ydoc, titleText: ydoc.getText('title'), bodyText: ydoc.getText('body'), channel: null, subscribed: false, loadedOnce: false, pendingUpdates: [], persistTimer: null, ready: false, hasUnsavedDraft: false, lastMetaTouchAt: 0 };
+      docStates.set(documentId, state);
+      attachDocListeners(state);
+    }
+    active = state;
+    ui.docTitle.value = state.titleText.toString();
+    ui.docBody.value = state.bodyText.toString();
+    ui.docTitle.disabled = true; ui.docBody.disabled = true;
+    setDraftState('CONNECTING', 'pending');
+    if (!state.subscribed) {
+      await subscribeDocument(state);
+      if (!state.loadedOnce) { await fetchAllUpdates(documentId, state); state.loadedOnce = true; }
+      state.ready = true;
+    } else { state.ready = true; await syncRealtimeToken(); }
+    renderCurrentDocument();
+    renderDocumentHeader();
+    ui.docTitle.disabled = false; ui.docBody.disabled = false;
+    await loadRevisions(true);
+    setDraftState(state.hasUnsavedDraft ? 'UNSAVED DRAFT' : 'SAVED', state.hasUnsavedDraft ? 'pending' : 'ok');
+    ui.documentUpdated.textContent = `UPDATED · ${formatDate(activeDocument.updated_at)}`;
+    updatePresence();
+  } catch (error) {
+    console.error('Could not open document', error);
+    setDraftState('CONNECTION ERROR', 'error');
+    alert(`Could not open document: ${error.message || error}`);
+  } finally { isSwitchingDoc = false; }
+}
+function applyEditorInput(field) {
+  if (!active || !active.ready || !isOwner || activeDocument?.status === 'archived' || viewingRevision) return;
+  const input = field === 'title' ? ui.docTitle : ui.docBody;
+  const value = input.value;
+  const ytext = field === 'title' ? active.titleText : active.bodyText;
+  if (field === 'body' && value.length > MAX_CHARS) { input.value = ytext.toString(); setDraftState('200,000 CHARACTER LIMIT', 'error'); return; }
+  active.ydoc.transact(() => replaceYText(ytext, value), LOCAL_ORIGIN);
+  if (field === 'body') ui.characterCount.textContent = `${value.length.toLocaleString()} / ${MAX_CHARS.toLocaleString()} characters`;
+}
+
+function renderReleaseItemRow(item = {}) {
+  const row = document.createElement('div');
+  row.className = 'release-item-row';
+  row.innerHTML = `<select class="item-category" aria-label="Change category"><option value="Added">Added</option><option value="Changed">Changed</option><option value="Removed">Removed</option></select><input class="item-description" type="text" placeholder="Describe the change…" aria-label="Change description" /><select class="item-status" aria-label="Progress status"><option>Planning</option><option>Testing</option><option>Stable</option><option>Released</option><option>Reverted</option></select><button class="remove-item" type="button" title="Remove item">×</button>`;
+  row.querySelector('.item-category').value = item.category || 'Added';
+  row.querySelector('.item-description').value = item.description || '';
+  row.querySelector('.item-status').value = item.status || 'Released';
+  row.querySelector('.remove-item').addEventListener('click', () => row.remove());
+  ui.releaseItemsEditor.append(row);
+}
+function openReleaseComposer() {
+  if (!isOwner || !activeDocument || activeDocument.status !== 'active') return;
+  ui.releaseComposer.classList.remove('hidden');
+  ui.releaseVersion.value = '';
+  ui.releaseTitle.value = '';
+  ui.releaseStatus.value = 'beta';
+  ui.releaseNotes.value = '';
+  ui.releaseItemsEditor.innerHTML = '';
+  renderReleaseItemRow({ category: 'Added', status: 'Released' });
+  ui.releaseComposer.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+function collectReleaseItems() {
+  return Array.from(ui.releaseItemsEditor.querySelectorAll('.release-item-row')).map((row) => ({
+    category: row.querySelector('.item-category').value,
+    description: row.querySelector('.item-description').value.trim(),
+    status: row.querySelector('.item-status').value,
+  })).filter((item) => item.description);
+}
+function releaseCounts(items) {
+  const categories = { Added: 0, Changed: 0, Removed: 0 };
+  const statuses = { Planning: 0, Testing: 0, Stable: 0, Released: 0, Reverted: 0 };
+  items.forEach((item) => { if (categories[item.category] !== undefined) categories[item.category]++; if (statuses[item.status] !== undefined) statuses[item.status]++; });
+  return { categories, statuses, total: items.length };
+}
+function renderReleaseDetails(revision) {
+  const items = Array.isArray(revision.release_items) ? revision.release_items : [];
+  const counts = releaseCounts(items);
+  const categoryHtml = ['Added','Changed','Removed'].map((category) => {
+    const subset = items.filter((item) => item.category === category);
+    if (!subset.length) return '';
+    return `<section class="release-category"><h4>${category} <span>${subset.length}</span></h4>${subset.map((item) => `<div class="release-bullet"><span>•</span><p>${escapeHtml(item.description)}</p><b class="item-status-badge ${['Planning','Testing','Stable','Released','Reverted'].includes(item.status) ? item.status.toLowerCase() : 'planning'}">${escapeHtml(item.status)}</b></div>`).join('')}</section>`;
+  }).join('');
+  const statuses = Object.entries(counts.statuses).filter(([, count]) => count).map(([name, count]) => `<span>${name} <b>${count}</b></span>`).join('');
+  return `<div class="release-counts"><span>ADDED ${counts.categories.Added}</span><span>CHANGED ${counts.categories.Changed}</span><span>REMOVED ${counts.categories.Removed}</span><span>${counts.total} TOTAL</span></div><div class="status-counts">${statuses}</div>${categoryHtml || '<p class="muted">No individual change items recorded.</p>'}<div class="release-notes"><h4>Release notes</h4><p>${escapeHtml(revision.release_notes || 'No release notes.')}</p></div><div class="release-snapshot-actions"><button class="quiet view-snapshot">VIEW SNAPSHOT</button>${isOwner ? '<button class="quiet restore-snapshot">RESTORE AS NEW RELEASE</button><button class="quiet danger-text delete-release">DELETE RELEASE</button>' : ''}</div>`;
+}
+async function loadRevisions(reset = true) {
+  if (!activeDocumentId) return;
+  if (reset) { revisions = []; revisionOffset = 0; }
+  const { data, error } = await supabase.from('archive_doc_revisions')
+    .select('id,document_id,author_id,version_label,title,content,kind,restore_of,created_at,release_status,release_notes,release_items')
+    .eq('document_id', activeDocumentId).order('created_at', { ascending: false }).order('id', { ascending: false })
+    .range(revisionOffset, revisionOffset + PAGE_SIZE - 1);
+  if (error) throw error;
+  const known = new Set(revisions.map((r) => String(r.id)));
+  revisions.push(...(data || []).filter((r) => !known.has(String(r.id))));
+  revisionOffset += (data || []).length;
+  ui.releaseCount.textContent = revisions.length;
+  renderHistory();
+}
+function renderHistory() {
+  ui.historyList.innerHTML = '';
+  if (!revisions.length) { ui.historyList.innerHTML = '<div class="empty-state">No releases yet. Publish the first version when this document is ready.</div>'; return; }
+  revisions.forEach((revision) => {
+    const card = document.createElement('article');
+    card.className = 'release-card';
+    const status = revision.release_status || 'released';
+    card.innerHTML = `<button class="release-card-head" type="button"><span class="release-chevron">›</span><span class="release-card-title">${escapeHtml(revision.version_label || revision.title || 'Untitled release')}</span><span class="release-badge ${status}">${status.toUpperCase()}</span><small>${escapeHtml(memberName(revision.author_id))} · ${formatDate(revision.created_at)}</small></button><div class="release-card-body hidden">${renderReleaseDetails(revision)}</div>`;
+    const body = card.querySelector('.release-card-body');
+    card.querySelector('.release-card-head').addEventListener('click', () => { body.classList.toggle('hidden'); card.classList.toggle('expanded', !body.classList.contains('hidden')); });
+    body.querySelector('.view-snapshot').addEventListener('click', () => viewRevision(revision));
+    const restore = body.querySelector('.restore-snapshot');
+    if (restore) restore.addEventListener('click', () => restoreRevision(revision));
+    const del = body.querySelector('.delete-release');
+    if (del) del.addEventListener('click', () => deleteRevision(revision));
+    ui.historyList.append(card);
+  });
+}
+function viewRevision(revision) {
+  viewingRevision = revision;
+  ui.docTitle.value = revision.title || '';
+  ui.docBody.value = revision.content || '';
+  ui.docTitle.readOnly = true; ui.docBody.readOnly = true;
+  ui.openReleaseComposerBtn.disabled = true;
+  ui.revisionPreview.classList.remove('hidden');
+  ui.revisionPreview.innerHTML = `<span>VIEWING IMMUTABLE SNAPSHOT · ${escapeHtml(revision.version_label || 'UNTITLED')}</span><button id="backCurrentBtn" class="quiet">BACK TO CURRENT</button>`;
+  $('backCurrentBtn').addEventListener('click', leaveRevisionView);
+  ui.characterCount.textContent = `${(revision.content || '').length.toLocaleString()} / ${MAX_CHARS.toLocaleString()} characters`;
+}
+function leaveRevisionView() {
+  viewingRevision = null;
+  ui.revisionPreview.classList.add('hidden');
+  renderDocumentHeader();
+  renderCurrentDocument();
+}
+async function restoreRevision(revision) {
+  if (!isOwner || activeDocument?.status !== 'active') return;
+  if (!confirm(`Load “${revision.version_label || revision.title}” into the current draft? The original release will remain unchanged.`)) return;
+  active.ydoc.transact(() => {
+    replaceYText(active.titleText, revision.title || '');
+    replaceYText(active.bodyText, revision.content || '');
+  }, LOCAL_ORIGIN);
+  leaveRevisionView();
+  openReleaseComposer();
+  ui.releaseTitle.value = `Restored · ${revision.version_label || revision.title || 'Previous release'}`;
+  ui.releaseNotes.value = `A new release based on the previous snapshot ${revision.version_label || ''}. The original release remains unchanged.`;
+  ui.releaseItemsEditor.innerHTML = '';
+  renderReleaseItemRow({ category: 'Changed', description: `Restored the content of ${revision.version_label || 'a previous release'} as a new release.`, status: 'Released' });
+}
+async function deleteRevision(revision) {
+  if (!isOwner || !confirm(`Delete release “${revision.version_label || revision.title}”? This cannot be undone.`)) return;
+  const { error } = await supabase.from('archive_doc_revisions').delete().eq('id', revision.id);
+  if (error) { alert(`Could not delete release: ${error.message}`); return; }
+  await loadRevisions(true);
+}
+async function deleteAllRevisions() {
+  if (!isOwner || !activeDocument) return;
+  if (!confirm(`Delete every release belonging to “${activeDocument.title}”? The current document content will remain.`)) return;
+  if (!confirm(`FINAL CONFIRMATION: permanently delete ALL releases for “${activeDocument.title}”? The current document content will remain. This cannot be undone.`)) return;
+  const { error } = await supabase.from('archive_doc_revisions').delete().eq('document_id', activeDocument.id);
+  if (error) { alert(`Could not delete releases: ${error.message}`); return; }
+  viewingRevision = null; ui.revisionPreview.classList.add('hidden');
+  await loadRevisions(true);
+}
+async function publishRelease() {
+  if (!isOwner || !activeDocument || activeDocument.status !== 'active' || !active?.ready) return;
+  const version = ui.releaseVersion.value.trim().replace(/^v/i, 'V');
+  const title = ui.releaseTitle.value.trim();
+  const items = collectReleaseItems();
+  if (!version || !title) { alert('Enter both a version number and a release name.'); return; }
+  if (!/^V\d+(?:\.\d+){0,2}(?:[-+][A-Za-z0-9.-]+)?$/i.test(version)) { alert('Use a version such as V1.0, V1.1, or V2.0.'); return; }
+  if (!items.length) { alert('Add at least one change item with a description.'); return; }
+  if (!await flushUpdates(active)) { alert('The current document has not synced yet. Try again when the sync indicator is SAVED.'); return; }
+  const { data, error } = await supabase.from('archive_doc_revisions').insert({
+    document_id: active.id, version_label: `${version} — ${title}`, title: active.titleText.toString(), content: active.bodyText.toString(),
+    kind: 'checkpoint', release_status: ui.releaseStatus.value, release_notes: ui.releaseNotes.value.trim(), release_items: items,
+  }).select('id').single();
+  if (error) { alert(`Could not publish release: ${error.message}`); return; }
+  active.hasUnsavedDraft = false;
+  ui.releaseComposer.classList.add('hidden');
+  await loadRevisions(true);
+  setDraftState('RELEASE PUBLISHED', 'ok');
+}
+
+function renderTrashPanelPlaceholder() { /* Trash is rendered in the library recovery view. */ }
+async function setupLibraryRealtime() {
+  if (libraryChannel) { try { await supabase.removeChannel(libraryChannel); } catch {} }
+  libraryChannel = supabase.channel('archive:library');
+  libraryChannel.on('postgres_changes', { event: '*', schema: 'public', table: 'archive_folders' }, async () => { await loadLibrary().catch(console.error); });
+  libraryChannel.on('postgres_changes', { event: '*', schema: 'public', table: 'archive_documents' }, async (payload) => {
+    await loadLibrary().catch(console.error);
+    if (activeDocument && payload?.new?.id === activeDocument.id) {
+      activeDocument = documents.find((d) => d.id === activeDocument.id) || activeDocument;
+      isOwner = activeDocument.owner_id === currentUser.id;
+      renderDocumentHeader();
+    }
+  });
+  await waitForSubscription(libraryChannel, 12000).catch((error) => console.warn('Library Realtime unavailable; manual refresh still works.', error));
+}
+async function enterWorkspace(user) {
+  session = (await supabase.auth.getSession()).data.session;
+  currentUser = user;
+  const { data: memberRows, error } = await supabase.from('archive_members').select('email,display_name,user_id');
+  if (error) throw error;
+  currentMember = (memberRows || []).find((m) => m.user_id === user.id || m.email.toLowerCase() === (user.email || '').toLowerCase());
+  if (!currentMember) { await supabase.auth.signOut(); throw new Error('This account is not on the THE ARCHIVE member list.'); }
+  members = memberRows || [];
+  membersById = new Map(members.filter((m) => m.user_id).map((m) => [m.user_id, m.display_name]));
+  membersById.set(user.id, currentMember.display_name || user.email || 'MEMBER');
+  ui.accountLine.textContent = `SIGNED IN · ${currentMember.display_name || user.email}`;
+  ui.accountLineTop.textContent = currentMember.display_name || user.email;
+  ui.authPanel.classList.add('hidden');
+  ui.workspace.classList.remove('hidden');
+  await loadLibrary();
+  await setupLibraryRealtime();
+  await connectPresence();
+  const preferred = documents.find((d) => !d.trashed_at && d.owner_id === user.id) || documents.find((d) => !d.trashed_at);
+  if (preferred) await openDocument(preferred.id);
+  else { selectedFolderId = folders[0]?.id || null; renderFolders(); renderDocumentList(); setView('library'); }
+}
+async function teardownWorkspace() {
+  clearInterval(presenceHeartbeat);
+  if (active) await flushUpdates(active);
+  for (const state of docStates.values()) {
+    clearTimeout(state.persistTimer);
+    await flushUpdates(state);
+    if (state.channel) { try { await supabase.removeChannel(state.channel); } catch {} }
+    state.ydoc.destroy();
+  }
+  docStates.clear();
+  if (libraryChannel) { try { await supabase.removeChannel(libraryChannel); } catch {} libraryChannel = null; }
+  if (presenceChannel) { try { await supabase.removeChannel(presenceChannel); } catch {} presenceChannel = null; }
+  currentUser = null; currentMember = null; active = null; activeDocument = null; activeDocumentId = null;
+}
+function showLogin() {
+  ui.authPanel.classList.remove('hidden');
+  ui.workspace.classList.add('hidden');
+  ui.accountLine.textContent = 'NOT CONNECTED';
+}
+async function initAuth() {
+  const { data: { session: existing } } = await supabase.auth.getSession();
+  if (existing?.user) {
+    try { await enterWorkspace(existing.user); }
+    catch (error) { showLogin(); setAuthMessage(error.message || 'Could not sign in.', 'error'); }
+  } else showLogin();
+  supabase.auth.onAuthStateChange(async (event, nextSession) => {
+    session = nextSession;
+    if (nextSession?.access_token) supabase.realtime.setAuth(nextSession.access_token).catch(() => {});
+    if (event === 'SIGNED_IN' && nextSession?.user && !currentUser) {
+      try { await enterWorkspace(nextSession.user); }
+      catch (error) { showLogin(); setAuthMessage(error.message || 'Could not sign in.', 'error'); }
+    }
+    if (event === 'SIGNED_OUT') { await teardownWorkspace(); showLogin(); }
+  });
+}
+
+function setupEvents() {
+  ui.authForm.addEventListener('submit', async (event) => {
+    event.preventDefault(); ui.signInBtn.disabled = true; setAuthMessage('Signing in…');
+    const { error } = await supabase.auth.signInWithPassword({ email: ui.email.value.trim(), password: ui.password.value });
+    ui.signInBtn.disabled = false; if (error) setAuthMessage(error.message, 'error');
+  });
+  ui.createAccountBtn.addEventListener('click', async () => {
+    const email = ui.email.value.trim(), password = ui.password.value;
+    if (!email || password.length < 8) { setAuthMessage('Enter your email and a password of at least 8 characters.', 'error'); return; }
+    ui.createAccountBtn.disabled = true; setAuthMessage('Creating account…');
+    const { data, error } = await supabase.auth.signUp({ email, password, options: { emailRedirectTo: location.origin } });
+    ui.createAccountBtn.disabled = false;
+    if (error) setAuthMessage(error.message, 'error');
+    else if (data.session) setAuthMessage('Account created. Opening THE ARCHIVE…', 'ok');
+    else setAuthMessage('Account created. Confirm your email, then sign in. The email must be on the member list.', 'ok');
+  });
+  ui.signOutBtn.addEventListener('click', async () => { ui.signOutBtn.disabled = true; await teardownWorkspace(); await supabase.auth.signOut(); ui.signOutBtn.disabled = false; });
+  document.querySelectorAll('.nav-tab').forEach((tab) => tab.addEventListener('click', () => setView(tab.dataset.view)));
+  ui.newFolderBtn.addEventListener('click', createFolder);
+  ui.renameFolderBtn.addEventListener('click', renameFolder);
+  ui.deleteFolderBtn.addEventListener('click', deleteFolder);
+  ui.newDocumentBtn.addEventListener('click', createDocument);
+  ui.documentSearch.addEventListener('input', renderDocumentList);
+  ui.trashViewBtn.addEventListener('click', () => setView('trash'));
+  ui.documentName.addEventListener('change', async () => { if (isOwner && ui.documentName.value.trim()) await updateDocument({ title: ui.documentName.value.trim(), display_name: ui.documentName.value.trim() }); else ui.documentName.value = activeDocument?.title || ''; });
+  ui.moveFolderSelect.addEventListener('change', (event) => moveDocument(event.target.value));
+  ui.archiveDocumentBtn.addEventListener('click', toggleDocumentArchive);
+  ui.trashDocumentBtn.addEventListener('click', moveDocumentToTrash);
+  ui.docTitle.addEventListener('input', () => applyEditorInput('title'));
+  ui.docBody.addEventListener('input', () => applyEditorInput('body'));
+  ui.openReleaseComposerBtn.addEventListener('click', openReleaseComposer);
+  ui.closeReleaseComposerBtn.addEventListener('click', () => ui.releaseComposer.classList.add('hidden'));
+  ui.addReleaseItemBtn.addEventListener('click', () => renderReleaseItemRow());
+  ui.publishReleaseBtn.addEventListener('click', publishRelease);
+  ui.toggleHistoryBtn.addEventListener('click', () => { ui.historyPanel.classList.toggle('hidden'); if (!ui.historyPanel.classList.contains('hidden')) loadRevisions(true).catch((e) => alert(e.message)); });
+  ui.closeHistoryBtn.addEventListener('click', () => ui.historyPanel.classList.add('hidden'));
+  ui.deleteAllReleasesBtn.addEventListener('click', deleteAllRevisions);
+  ['pointerdown','keydown','touchstart','mousemove'].forEach((eventName) => window.addEventListener(eventName, markActivity, { passive: true }));
+  window.addEventListener('beforeunload', () => { for (const state of docStates.values()) if (state.pendingUpdates.length) flushUpdates(state); });
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') { for (const state of docStates.values()) flushUpdates(state); } else { markActivity(); syncRealtimeToken(); } });
+  window.addEventListener('online', () => { if (active) flushUpdates(active); });
+}
+
+async function boot() {
+  if (!SUPABASE_URL || !SUPABASE_KEY) {
+    ui.configError.classList.remove('hidden'); ui.configError.textContent = 'Configuration missing: set the Supabase project URL and publishable key in config.js.'; return;
+  }
+  supabase = createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true, lock: acquireAuthLock }, realtime: { params: { eventsPerSecond: 20 } } });
+  setupEvents();
+  await initAuth();
+}
+boot().catch((error) => { console.error(error); ui.configError.classList.remove('hidden'); ui.configError.textContent = `STARTUP ERROR: ${error.message || error}`; });
