@@ -70,7 +70,7 @@ let presenceChannel = null;
 let presenceHeartbeat = null;
 let activityAt = Date.now();
 let lastPresenceTrackAt = 0;
-let selectedView = 'library';
+let selectedView = 'home';
 const docStates = new Map();
 
 function setAuthMessage(message, kind = 'muted') { ui.authMessage.textContent = message; ui.authMessage.className = `small ${kind}`; }
@@ -83,13 +83,15 @@ function memberName(id) { return membersById.get(id) || (id === currentUser?.id 
 function escapeHtml(value) { return String(value ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
 function setView(view) {
   selectedView = view;
-  ui.welcomePanel.classList.toggle('hidden', view !== 'library' || !!activeDocument);
+  ui.welcomePanel.classList.toggle('hidden', view !== 'home');
   ui.editorWorkspace.classList.toggle('hidden', view !== 'library' || !activeDocument);
   ui.updatesPanel.classList.toggle('hidden', view !== 'updates');
   ui.trashPanel = $('trashPanel');
   ui.trashPanel.classList.toggle('hidden', view !== 'trash');
   document.querySelectorAll('.nav-tab').forEach((tab) => tab.classList.toggle('active', tab.dataset.view === view));
-  ui.librarySidebar.classList.toggle('dimmed', view !== 'library');
+  ui.librarySidebar.classList.toggle('hidden', view === 'home' || view === 'updates');
+  ui.librarySidebar.classList.remove('dimmed');
+  ui.workspace.classList.toggle('home-view', view === 'home');
   if (view === 'updates') renderUpdates();
   if (view === 'trash') renderTrash();
 }
@@ -692,9 +694,9 @@ async function enterWorkspace(user) {
   await loadLibrary();
   await setupLibraryRealtime();
   await connectPresence();
-  const preferred = documents.find((d) => !d.trashed_at && d.owner_id === user.id) || documents.find((d) => !d.trashed_at);
-  if (preferred) await openDocument(preferred.id);
-  else { selectedFolderId = folders[0]?.id || null; renderFolders(); renderDocumentList(); setView('library'); }
+  selectedFolderId = folders[0]?.id || null;
+  renderFolders(); renderDocumentList();
+  setView('home');
 }
 async function teardownWorkspace() {
   const states = [...docStates.values()];
@@ -762,6 +764,7 @@ function setupEvents() {
     ui.signOutBtn.disabled = false;
   });
   document.querySelectorAll('.nav-tab').forEach((tab) => tab.addEventListener('click', () => setView(tab.dataset.view)));
+  $('openLibraryBtn')?.addEventListener('click', () => setView('library'));
   ui.newFolderBtn.addEventListener('click', createFolder);
   ui.renameFolderBtn.addEventListener('click', renameFolder);
   ui.deleteFolderBtn.addEventListener('click', deleteFolder);
