@@ -1,0 +1,23 @@
+name: Validate THE ARCHIVE
+
+on:
+  push:
+    branches:
+      - main
+      - archive-library-build
+  pull_request:
+    branches:
+      - main
+
+jobs:
+  syntax:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Validate browser JavaScript syntax
+        run: node --check src/main.js
