@@ -348,13 +348,17 @@ function renderDocumentHeader() {
   ui.archiveDocumentBtn.textContent = activeDocument.status === 'archived' ? 'REACTIVATE' : 'ARCHIVE';
   ui.moveFolderSelect.innerHTML = folders.map((f) => `<option value="${f.id}">${escapeHtml(f.name)}</option>`).join('');
   ui.moveFolderSelect.value = activeDocument.folder_id;
-  ui.moveFolderSelect.disabled = !isOwner;
-  ui.documentName.disabled = !isOwner;
-  ui.archiveDocumentBtn.disabled = !isOwner;
-  ui.trashDocumentBtn.disabled = !isOwner;
-  ui.readOnlyNotice.classList.toggle('hidden', isOwner);
-  ui.archivedNotice.classList.toggle('hidden', activeDocument.status !== 'archived');
-  const editable = isOwner && activeDocument.status === 'active';
+  const inTrash = !!activeDocument.trashed_at;
+  ui.moveFolderSelect.disabled = !isOwner || inTrash;
+  ui.documentName.disabled = !isOwner || inTrash;
+  ui.archiveDocumentBtn.disabled = !isOwner || inTrash;
+  ui.trashDocumentBtn.disabled = !isOwner || inTrash;
+  ui.readOnlyNotice.textContent = inTrash
+    ? 'IN TRASH · This document is read-only until it is restored.'
+    : 'READ ONLY · Only the document owner can make changes or publish releases.';
+  ui.readOnlyNotice.classList.toggle('hidden', isOwner && !inTrash);
+  ui.archivedNotice.classList.toggle('hidden', activeDocument.status !== 'archived' || inTrash);
+  const editable = isOwner && activeDocument.status === 'active' && !inTrash;
   ui.docTitle.readOnly = !editable;
   ui.docBody.readOnly = !editable;
   ui.openReleaseComposerBtn.disabled = !editable;
@@ -401,7 +405,7 @@ async function createDocument() {
   await openDocument(data.id);
 }
 async function updateDocument(fields, successMessage = '') {
-  if (!activeDocument || !isOwner) return false;
+  if (!activeDocument || !isOwner || activeDocument.trashed_at) return false;
   const { data, error } = await supabase.from('archive_documents').update({ ...fields, updated_at: new Date().toISOString() }).eq('id', activeDocument.id).select('*').single();
   if (error) { alert(`Could not update document: ${error.message}`); return false; }
   activeDocument = data;
@@ -415,7 +419,7 @@ async function moveDocument(folderId) {
   if (!await updateDocument({ folder_id: folderId }, 'MOVED')) ui.moveFolderSelect.value = activeDocument.folder_id;
 }
 async function toggleDocumentArchive() {
-  if (!isOwner || !activeDocument) return;
+  if (!isOwner || !activeDocument || activeDocument.trashed_at) return;
   const next = activeDocument.status === 'archived' ? 'active' : 'archived';
   if (next === 'archived' && !confirm(`Archive “${activeDocument.title}”? It will become read-only until reactivated.`)) return;
   if (next === 'archived' && !await flushUpdates(active)) { alert('The latest edits have not synced yet. Try archiving again when sync succeeds.'); return; }
@@ -424,10 +428,10 @@ async function toggleDocumentArchive() {
   else renderDocumentHeader();
 }
 async function moveDocumentToTrash() {
-  if (!isOwner || !activeDocument) return;
+  if (!isOwner || !activeDocument || activeDocument.trashed_at) return;
   if (!confirm(`Move “${activeDocument.title}” to Trash? You can restore it later.`)) return;
   const docId = activeDocument.id;
-  await flushUpdates(active);
+  if (!await flushUpdates(active)) { alert('The latest edits have not synced yet. The document was not moved to Trash. Try again when sync succeeds.'); return; }
   const { error } = await supabase.from('archive_documents').update({ trashed_at: new Date().toISOString(), updated_at: new Date().toISOString() }).eq('id', docId);
   if (error) { alert(`Could not move document to Trash: ${error.message}`); return; }
   activeDocument = null; activeDocumentId = null; active = null; viewingRevision = null;
@@ -438,7 +442,8 @@ async function restoreTrashedDocument(doc) {
   if (!confirm(`Restore “${doc.title}” to ${folderName(doc.folder_id)}?`)) return;
   const { error } = await supabase.from('archive_documents').update({ trashed_at: null, updated_at: new Date().toISOString() }).eq('id', doc.id);
   if (error) { alert(`Could not restore document: ${error.message}`); return; }
-  await loadLibrary(); renderTrash(); setView('library');
+  selectedFolderId = doc.folder_id;
+  await loadLibrary(); renderFolders(); renderDocumentList(); renderTrash(); setView('library');
 }
 async function permanentlyDeleteDocument(doc) {
   if (!confirm(`Permanently delete “${doc.title}” and all its document updates and releases?`)) return;
@@ -502,7 +507,7 @@ async function openDocument(documentId) {
   } finally { isSwitchingDoc = false; }
 }
 function applyEditorInput(field) {
-  if (!active || !active.ready || !isOwner || activeDocument?.status === 'archived' || viewingRevision) return;
+  if (!active || !active.ready || !isOwner || activeDocument?.status === 'archived' || activeDocument?.trashed_at || viewingRevision) return;
   const input = field === 'title' ? ui.docTitle : ui.docBody;
   const value = input.value;
   const ytext = field === 'title' ? active.titleText : active.bodyText;
@@ -522,7 +527,7 @@ function renderReleaseItemRow(item = {}) {
   ui.releaseItemsEditor.append(row);
 }
 function openReleaseComposer() {
-  if (!isOwner || !activeDocument || activeDocument.status !== 'active') return;
+  if (!isOwner || !activeDocument || activeDocument.status !== 'active' || activeDocument.trashed_at) return;
   ui.releaseComposer.classList.remove('hidden');
   ui.releaseVersion.value = '';
   ui.releaseTitle.value = '';
@@ -606,7 +611,7 @@ function leaveRevisionView() {
   renderCurrentDocument();
 }
 async function restoreRevision(revision) {
-  if (!isOwner || activeDocument?.status !== 'active') return;
+  if (!isOwner || activeDocument?.status !== 'active' || activeDocument?.trashed_at) return;
   if (!confirm(`Load “${revision.version_label || revision.title}” into the current draft? The original release will remain unchanged.`)) return;
   active.ydoc.transact(() => {
     replaceYText(active.titleText, revision.title || '');
@@ -635,7 +640,7 @@ async function deleteAllRevisions() {
   await loadRevisions(true);
 }
 async function publishRelease() {
-  if (!isOwner || !activeDocument || activeDocument.status !== 'active' || !active?.ready) return;
+  if (!isOwner || !activeDocument || activeDocument.status !== 'active' || activeDocument.trashed_at || !active?.ready) return;
   const version = ui.releaseVersion.value.trim().replace(/^v/i, 'V');
   const title = ui.releaseTitle.value.trim();
   const items = collectReleaseItems();
@@ -665,6 +670,7 @@ async function setupLibraryRealtime() {
       activeDocument = documents.find((d) => d.id === activeDocument.id) || activeDocument;
       isOwner = activeDocument.owner_id === currentUser.id;
       renderDocumentHeader();
+      if (activeDocument.trashed_at) setDraftState('IN TRASH · RESTORE TO SYNC', 'error');
     }
   });
   await waitForSubscription(libraryChannel, 12000).catch((error) => console.warn('Library Realtime unavailable; manual refresh still works.', error));
@@ -691,11 +697,16 @@ async function enterWorkspace(user) {
   else { selectedFolderId = folders[0]?.id || null; renderFolders(); renderDocumentList(); setView('library'); }
 }
 async function teardownWorkspace() {
+  const states = [...docStates.values()];
+  for (const state of states) clearTimeout(state.persistTimer);
+  for (const state of states) {
+    if (!await flushUpdates(state)) {
+      if (active === state) setDraftState('SYNC FAILED · NOT SIGNED OUT', 'error');
+      return false;
+    }
+  }
   clearInterval(presenceHeartbeat);
-  if (active) await flushUpdates(active);
-  for (const state of docStates.values()) {
-    clearTimeout(state.persistTimer);
-    await flushUpdates(state);
+  for (const state of states) {
     if (state.channel) { try { await supabase.removeChannel(state.channel); } catch {} }
     state.ydoc.destroy();
   }
@@ -703,6 +714,7 @@ async function teardownWorkspace() {
   if (libraryChannel) { try { await supabase.removeChannel(libraryChannel); } catch {} libraryChannel = null; }
   if (presenceChannel) { try { await supabase.removeChannel(presenceChannel); } catch {} presenceChannel = null; }
   currentUser = null; currentMember = null; active = null; activeDocument = null; activeDocumentId = null;
+  return true;
 }
 function showLogin() {
   ui.authPanel.classList.remove('hidden');
@@ -742,7 +754,13 @@ function setupEvents() {
     else if (data.session) setAuthMessage('Account created. Opening THE ARCHIVE…', 'ok');
     else setAuthMessage('Account created. Confirm your email, then sign in. The email must be on the member list.', 'ok');
   });
-  ui.signOutBtn.addEventListener('click', async () => { ui.signOutBtn.disabled = true; await teardownWorkspace(); await supabase.auth.signOut(); ui.signOutBtn.disabled = false; });
+  ui.signOutBtn.addEventListener('click', async () => {
+    ui.signOutBtn.disabled = true;
+    const safeToSignOut = await teardownWorkspace();
+    if (safeToSignOut) await supabase.auth.signOut();
+    else alert('Sign-out was paused because some edits are not synced. Keep this tab open and retry after the sync indicator returns to SAVED.');
+    ui.signOutBtn.disabled = false;
+  });
   document.querySelectorAll('.nav-tab').forEach((tab) => tab.addEventListener('click', () => setView(tab.dataset.view)));
   ui.newFolderBtn.addEventListener('click', createFolder);
   ui.renameFolderBtn.addEventListener('click', renameFolder);
