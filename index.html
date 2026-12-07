@@ -1,30 +1,55 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
-<meta charset="UTF-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>Field Log — Habit Tracker</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,500;9..144,600;9..144,700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="css/style.css" />
-<script>
-  // Apply the saved theme before first paint, to avoid a flash of the wrong theme.
-  (function () {
-    try {
-      var pref = localStorage.getItem('field-log-theme') || 'dark';
-      var resolved = pref;
-      if (pref === 'system') {
-        resolved = window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
-      }
-      document.documentElement.setAttribute('data-theme', resolved);
-    } catch (e) {}
-  })();
-</script>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="theme-color" content="#101713" />
+  <title>THE ARCHIVE</title>
+  <link rel="stylesheet" href="./src/style.css" />
 </head>
 <body>
-  <div id="app"></div>
-  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
-  <script src="js/config.js"></script>
-  <script src="js/app.js"></script>
-</body>
-</html>
+  <div id="configError" class="notice error hidden"></div>
+  <section id="authPanel" class="auth-shell hidden">
+    <div class="auth-mark">THE ARCHIVE<span>PERSONAL DEVELOPMENT RECORDS</span></div>
+    <div id="accountLine" class="eyebrow">NOT CONNECTED</div>
+    <form id="authForm" class="auth-form">
+      <label>Email<input id="email" type="email" required autocomplete="username" placeholder="Email address" /></label>
+      <label>Password<input id="password" type="password" required autocomplete="current-password" placeholder="Password" /></label>
+      <button id="signInBtn" class="primary" type="submit">SIGN IN</button>
+      <button id="createAccountBtn" class="quiet" type="button">CREATE ACCOUNT</button>
+    </form>
+    <div id="authMessage" class="small muted"></div>
+  </section>
+  <main id="workspace" class="app-shell hidden">
+    <header class="topbar">
+      <div class="brand"><span class="brand-symbol">▣</span><span>THE ARCHIVE</span><small>SHARED LIBRARY</small></div>
+      <nav class="main-nav"><button class="nav-tab active" data-view="library">LIBRARY</button><button class="nav-tab" data-view="updates">UPDATES</button></nav>
+      <div class="account-tools"><span id="accountLineTop"></span><button id="signOutBtn" class="quiet" type="button">SIGN OUT</button></div>
+    </header>
+    <div class="workspace-grid">
+      <aside class="library-sidebar" id="librarySidebar">
+        <div class="sidebar-head"><div><div class="eyebrow">WORKSPACE</div><h2>Library</h2></div><button id="newFolderBtn" class="icon-btn" title="Create folder">＋</button></div>
+        <div class="section-label">FOLDERS <span id="folderCount">0</span></div><div id="folderList" class="folder-list"></div>
+        <div class="folder-actions"><button id="renameFolderBtn" class="quiet small-btn" disabled>RENAME</button><button id="deleteFolderBtn" class="quiet small-btn danger-text" disabled>DELETE</button></div>
+        <div class="docs-head"><div class="section-label">DOCUMENTS <span id="documentCount">0</span></div><button id="newDocumentBtn" class="small-btn primary" disabled>＋ NEW</button></div>
+        <input id="documentSearch" class="search-input" type="search" placeholder="Search documents…" /><div id="documentList" class="document-list"></div>
+        <div class="sidebar-bottom"><button id="trashViewBtn" class="quiet">♲ TRASH <span id="trashCount">0</span></button></div>
+      </aside>
+      <section class="main-pane">
+        <section id="welcomePanel" class="welcome-panel"><div class="welcome-kicker">A RECORD OF CHANGE</div><h1>Make progress<br /><em>visible.</em></h1><p>Choose a document from the shared library, or create one inside a folder.</p></section>
+        <section id="editorWorkspace" class="editor-workspace hidden">
+          <div class="document-heading"><div class="document-heading-main"><div class="breadcrumb" id="documentBreadcrumb">LIBRARY / DOCUMENT</div><input id="documentName" class="document-name" type="text" value="" aria-label="Document name" /><div class="document-subline"><span id="documentOwner"></span><span id="documentStatus" class="status-pill">ACTIVE</span><span id="documentUpdated"></span></div></div><div class="document-actions"><select id="moveFolderSelect" aria-label="Move document to folder"></select><button id="archiveDocumentBtn" class="quiet">ARCHIVE</button><button id="trashDocumentBtn" class="quiet danger-text">MOVE TO TRASH</button></div></div>
+          <div id="readOnlyNotice" class="read-only-notice hidden">READ ONLY · Only the document owner can make changes or publish releases.</div><div id="archivedNotice" class="read-only-notice hidden">ARCHIVED · Reactivate this document to edit it.</div>
+          <div class="editor-toolbar"><div><span class="eyebrow">CURRENT DOCUMENT</span><span id="draftState" class="draft-state">SAVED</span></div><div class="editor-toolbar-actions"><button id="openReleaseComposerBtn" class="primary">＋ NEW RELEASE</button><button id="toggleHistoryBtn" class="quiet">RELEASE HISTORY <span id="releaseCount">0</span></button></div></div>
+          <div class="editor-fields"><input id="docTitle" class="content-title" type="text" placeholder="Document heading…" /><textarea id="docBody" class="content-body" placeholder="Write the current state of this document…"></textarea><div class="editor-foot"><span id="characterCount">0 / 200,000 characters</span><span>Changes sync automatically</span></div></div>
+          <section id="releaseComposer" class="release-composer hidden"><div class="panel-heading"><div><div class="eyebrow">VERSION CONTROL</div><h2>Publish a release</h2></div><button id="closeReleaseComposerBtn" class="quiet">CLOSE</button></div><div class="release-meta-grid"><label>Version number<input id="releaseVersion" type="text" placeholder="V1.0" /></label><label>Release name<input id="releaseTitle" type="text" placeholder="Foundation" /></label><label>Release status<select id="releaseStatus"><option value="beta">Beta</option><option value="released">Released</option></select></label></div><div class="release-items-head"><div><div class="eyebrow">CHANGE RECORD</div><h3>What changed?</h3></div><button id="addReleaseItemBtn" class="quiet small-btn">＋ ADD ITEM</button></div><div id="releaseItemsEditor" class="release-items-editor"></div><div class="status-key"><div class="eyebrow">STATUS DEFINITIONS</div><p><b>Stable</b> · Consistently maintained and established. <b>Released</b> · Implemented and officially adopted. <b>Testing</b> · Currently being experimented with. <b>Planning</b> · Intended but not yet implemented. <b>Reverted</b> · Previously adopted but subsequently withdrawn.</p></div><label class="release-notes-label">Release notes<textarea id="releaseNotes" rows="4" placeholder="Summarize the meaning of this release…"></textarea></label><div class="composer-footer"><span>Published releases cannot be edited. Corrections require a new release.</span><button id="publishReleaseBtn" class="primary">PUBLISH RELEASE</button></div></section>
+          <section id="historyPanel" class="history-panel hidden"><div class="panel-heading"><div><div class="eyebrow">IMMUTABLE RECORD</div><h2>Release history</h2></div><div class="history-tools"><button id="deleteAllReleasesBtn" class="quiet danger-text">DELETE ALL VERSIONS</button><button id="closeHistoryBtn" class="quiet">CLOSE</button></div></div><div id="historyList" class="history-list"></div></section><div id="revisionPreview" class="revision-preview hidden"></div>
+        </section>
+        <section id="updatesPanel" class="updates-panel hidden"><div class="eyebrow">THE ARCHIVE · SOFTWARE CHANGELOG</div><h1>Website updates</h1><p class="muted">Changes to the application itself, separate from members’ personal life changelogs.</p><div id="updatesList" class="updates-list"></div></section>
+        <section id="trashPanel" class="trash-panel hidden"><div class="eyebrow">RECOVERY AREA</div><h1>Trash</h1><p class="muted">Only you can see and manage documents you moved here.</p><div id="trashList" class="document-list trash-list"></div></section>
+      </section>
+    </div>
+    <footer class="presence-bar"><div id="presenceSummary"><span class="presence-dot online"></span> 0 ONLINE <span class="presence-dot idle"></span> 0 IDLE <span class="presence-dot offline"></span> 0 OFFLINE</div><div id="presenceMembers"></div></footer>
+  </main>
+  <script src="./config.js"></script><script type="module" src="./src/main.js"></script>
+</body></html>
