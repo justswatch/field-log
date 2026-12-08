@@ -983,7 +983,10 @@ async function publishRelease() {
 function renderTrashPanelPlaceholder() { /* Trash is rendered in the library recovery view. */ }
 async function setupLibraryRealtime() {
   if (libraryChannel) { try { await supabase.removeChannel(libraryChannel); } catch {} }
-  libraryChannel = supabase.channel('archive:library');
+  // This Supabase project accepts private Realtime channels only. Refresh the
+  // member JWT before subscribing so Realtime can authorize the private channel.
+  await syncRealtimeToken();
+  libraryChannel = supabase.channel('archive:library', { config: { private: true } });
   libraryChannel.on('postgres_changes', { event: '*', schema: 'public', table: 'archive_folders' }, async () => { await loadLibrary().catch(console.error); });
   libraryChannel.on('postgres_changes', { event: '*', schema: 'public', table: 'archive_documents' }, async (payload) => {
     await loadLibrary().catch(console.error);
