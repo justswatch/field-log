@@ -12,3 +12,18 @@
 .home-actions{display:flex;align-items:center;gap:18px;flex-wrap:wrap;margin-top:34px}
 .home-actions span{font:10px var(--mono);letter-spacing:.06em;color:var(--dim)}
 @media(max-width:650px){.home-view .main-pane{min-height:calc(100vh - 145px);padding:70px 20px}.home-view .welcome-panel{padding:8px}.home-actions{align-items:flex-start;flex-direction:column}}
+
+/* Public master roadmap */
+.roadmap-intro{padding:clamp(24px,5vw,54px);margin-bottom:22px;border:1px solid var(--line);border-radius:8px;background:radial-gradient(ellipse at 80% 0%,#263b2c 0%,#17231b 48%,#121a15 100%)}
+.roadmap-kicker{font:10px var(--mono);letter-spacing:.18em;color:var(--green);text-transform:uppercase}
+.roadmap-intro h2{font-size:clamp(30px,5vw,58px);line-height:1.06;letter-spacing:-.045em;margin:22px 0}
+.roadmap-intro h2 em{color:var(--green);font-style:normal}
+.roadmap-intro p{max-width:660px;color:var(--muted);font-size:14px;line-height:1.8}
+.roadmap-principles{display:flex;gap:9px;flex-wrap:wrap;margin-top:26px}
+.roadmap-principles span{padding:8px 10px;border:1px solid var(--line);border-radius:3px;color:var(--dim);font:9px var(--mono);letter-spacing:.08em}
+.roadmap-releases{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.roadmap-card{margin:0;min-width:0}
+.roadmap-card h3 span{color:var(--muted);font-weight:400}
+.roadmap-card ul{line-height:1.75}
+.roadmap-card.upcoming{border-color:#344638}
+@media(max-width:760px){.roadmap-releases{grid-template-columns:1fr}.roadmap-intro{padding:23px}}
