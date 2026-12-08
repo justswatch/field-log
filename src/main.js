@@ -396,7 +396,7 @@ async function ensureDefaultLifeChangelog() {
     '---',
     '',
     '*This is a starter template. Replace or expand it with your own record; nothing is pre-filled as a claim about your habits.*',
-  ].join('\\n');
+  ].join('\n');
   const { data: created, error } = await supabase.from('archive_documents').insert({
     title: 'MY LIFE CHANGELOG', display_name: 'MY LIFE CHANGELOG',
     owner_id: currentUser.id, folder_id: folder.id, status: 'active',
