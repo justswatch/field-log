@@ -132,10 +132,20 @@ async function loadWellMessages() {
   wellMessages = (messageRows || []).slice().reverse();
   renderWellMessages(reactionRows || []);
   if (!wellChannel) {
-    wellChannel = supabase.channel('archive:well-room');
-    wellChannel.on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'archive_well_messages' }, () => loadWellMessages().catch((error) => setWellError(error.message)));
-    wellChannel.on('postgres_changes', { event: '*', schema: 'public', table: 'archive_well_reactions' }, () => loadWellMessages().catch((error) => setWellError(error.message)));
-    wellChannel.subscribe((status) => { if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') setWellError('Realtime connection interrupted. Reload WELL to reconnect.'); });
+    await syncRealtimeToken();
+    const channel = supabase.channel('archive:well-room', { config: { private: true } });
+    channel.on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'archive_well_messages' }, () => loadWellMessages().catch((error) => setWellError(error.message)));
+    channel.on('postgres_changes', { event: '*', schema: 'public', table: 'archive_well_reactions' }, () => loadWellMessages().catch((error) => setWellError(error.message)));
+    wellChannel = channel;
+    try {
+      await waitForSubscription(channel);
+    } catch (error) {
+      try { await supabase.removeChannel(channel); } catch {}
+      wellChannel = null;
+      // Chat remains usable through direct database reads/writes even if Realtime is unavailable.
+      ui.wellMessages.insertAdjacentHTML('afterbegin', '<div class="well-realtime-note">LIVE UPDATES UNAVAILABLE · Messages still load and send. Refresh to retry live updates.</div>');
+      console.warn('WELL Realtime subscription failed:', error);
+    }
   }
 }
 function renderWellMessages(reactionRows = []) {
