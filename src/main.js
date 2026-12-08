@@ -707,9 +707,10 @@ async function renameFolder() {
 async function deleteFolder() {
   const folder = folders.find((f) => f.id === selectedFolderId);
   if (!folder) return;
+  if (folder.created_by !== currentUser?.id) { alert('Only the folder owner can delete this folder.'); return; }
   if (documents.some((d) => d.folder_id === folder.id)) { alert('This folder is not empty. Move or permanently delete its documents first.'); return; }
-  if (!confirm(`Delete the empty shared folder “${folder.name}”?`)) return;
-  const { error } = await supabase.from('archive_folders').delete().eq('id', folder.id);
+  if (!confirm(`Delete the empty folder “${folder.name}”?`)) return;
+  const { error } = await supabase.from('archive_folders').delete().eq('id', folder.id).eq('created_by', currentUser.id);
   if (error) { alert(`Could not delete folder: ${error.message}`); return; }
   selectedFolderId = null;
   await loadLibrary();
