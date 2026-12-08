@@ -32,7 +32,7 @@ const ui = Object.fromEntries([
   'workspaceGrid','librarySidebar','trashPanel','folderList','folderCount','newFolderBtn','renameFolderBtn','deleteFolderBtn','documentCount','newDocumentBtn','documentSearch','documentList','folderSelectionToolbar','bulkSelectionSummary','bulkTrashDocsBtn','bulkDeleteFoldersBtn','bulkClearSelectionBtn','trashViewBtn','trashCount','trashList',
   'welcomePanel','editorWorkspace','documentBreadcrumb','documentName','documentOwner','documentStatus','documentUpdated','moveFolderSelect','archiveDocumentBtn','trashDocumentBtn','readOnlyNotice','archivedNotice',
   'openReleaseComposerBtn','toggleHistoryBtn','releaseCount','docTitle','docBody','characterCount','draftState','releaseComposer','closeReleaseComposerBtn','releaseVersion','releaseTitle','releaseStatus','addReleaseItemBtn','releaseItemsEditor','releaseNotes','publishReleaseBtn',
-  'historyPanel','historyList','deleteAllReleasesBtn','closeHistoryBtn','revisionPreview','updatesPanel','updatesList','wellPanel','wellMessages','wellForm','wellInput','wellSendBtn','wellReplying','wellReplyingText','wellCancelReply','wellShareDocument','wellShareBtn','presenceSummary','presenceMembers'
+  'historyPanel','historyList','loadMoreReleasesBtn','deleteAllReleasesBtn','closeHistoryBtn','revisionPreview','updatesPanel','updatesList','wellPanel','wellMessages','wellForm','wellInput','wellSendBtn','wellReplying','wellReplyingText','wellCancelReply','wellShareDocument','wellShareBtn','presenceSummary','presenceMembers'
 ].map((id) => [id, $(id)]));
 
 const localLockTails = new Map();
@@ -74,6 +74,8 @@ let isSwitchingDoc = false;
 let viewingRevision = null;
 let revisions = [];
 let revisionOffset = 0;
+let revisionHasMore = false;
+let revisionLoading = false;
 let libraryChannel = null;
 let presenceChannel = null;
 let wellChannel = null;
@@ -883,18 +885,40 @@ function renderReleaseDetails(revision) {
   return `<div class="release-counts"><span>ADDED ${counts.categories.Added}</span><span>CHANGED ${counts.categories.Changed}</span><span>REMOVED ${counts.categories.Removed}</span><span>${counts.total} TOTAL</span></div><div class="status-counts">${statuses}</div>${categoryHtml || '<p class="muted">No individual change items recorded.</p>'}<div class="release-notes"><h4>Release notes</h4><p>${escapeHtml(revision.release_notes || 'No release notes.')}</p></div><div class="release-snapshot-actions"><button class="quiet view-snapshot">VIEW SNAPSHOT</button>${isOwner ? '<button class="quiet restore-snapshot">RESTORE AS NEW RELEASE</button><button class="quiet danger-text delete-release">DELETE RELEASE</button>' : ''}</div>`;
 }
 async function loadRevisions(reset = true) {
-  if (!activeDocumentId) return;
-  if (reset) { revisions = []; revisionOffset = 0; }
-  const { data, error } = await supabase.from('archive_doc_revisions')
-    .select('id,document_id,author_id,version_label,title,content,kind,restore_of,created_at,release_status,release_notes,release_items')
-    .eq('document_id', activeDocumentId).order('created_at', { ascending: false }).order('id', { ascending: false })
-    .range(revisionOffset, revisionOffset + PAGE_SIZE - 1);
-  if (error) throw error;
-  const known = new Set(revisions.map((r) => String(r.id)));
-  revisions.push(...(data || []).filter((r) => !known.has(String(r.id))));
-  revisionOffset += (data || []).length;
-  ui.releaseCount.textContent = revisions.length;
-  renderHistory();
+  if (!activeDocumentId || revisionLoading) return;
+  if (reset) {
+    revisions = [];
+    revisionOffset = 0;
+    revisionHasMore = true;
+  }
+  if (!revisionHasMore) return;
+  revisionLoading = true;
+  if (ui.loadMoreReleasesBtn) {
+    ui.loadMoreReleasesBtn.disabled = true;
+    ui.loadMoreReleasesBtn.textContent = 'LOADING RELEASES…';
+    ui.loadMoreReleasesBtn.classList.remove('hidden');
+  }
+  try {
+    const { data, error } = await supabase.from('archive_doc_revisions')
+      .select('id,document_id,author_id,version_label,title,content,kind,restore_of,created_at,release_status,release_notes,release_items')
+      .eq('document_id', activeDocumentId).order('created_at', { ascending: false }).order('id', { ascending: false })
+      .range(revisionOffset, revisionOffset + PAGE_SIZE - 1);
+    if (error) throw error;
+    const rows = data || [];
+    const known = new Set(revisions.map((r) => String(r.id)));
+    revisions.push(...rows.filter((r) => !known.has(String(r.id))));
+    revisionOffset += rows.length;
+    revisionHasMore = rows.length === PAGE_SIZE;
+    ui.releaseCount.textContent = String(revisions.length) + (revisionHasMore ? '+' : '');
+    renderHistory();
+  } finally {
+    revisionLoading = false;
+    if (ui.loadMoreReleasesBtn) {
+      ui.loadMoreReleasesBtn.classList.toggle('hidden', !revisionHasMore);
+      ui.loadMoreReleasesBtn.disabled = false;
+      ui.loadMoreReleasesBtn.textContent = 'LOAD OLDER RELEASES';
+    }
+  }
 }
 function renderHistory() {
   ui.historyList.innerHTML = '';
@@ -1124,6 +1148,7 @@ function setupEvents() {
   ui.addReleaseItemBtn.addEventListener('click', () => renderReleaseItemRow());
   ui.publishReleaseBtn.addEventListener('click', publishRelease);
   ui.toggleHistoryBtn.addEventListener('click', () => { ui.historyPanel.classList.toggle('hidden'); if (!ui.historyPanel.classList.contains('hidden')) loadRevisions(true).catch((e) => alert(e.message)); });
+  ui.loadMoreReleasesBtn.addEventListener('click', () => loadRevisions(false).catch((error) => alert('Could not load older releases: ' + error.message)));
   ui.closeHistoryBtn.addEventListener('click', () => ui.historyPanel.classList.add('hidden'));
   ui.deleteAllReleasesBtn.addEventListener('click', deleteAllRevisions);
   ['pointerdown','keydown','touchstart','mousemove'].forEach((eventName) => window.addEventListener(eventName, markActivity, { passive: true }));
