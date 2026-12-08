@@ -212,17 +212,14 @@ function setView(view) {
   ui.librarySidebar.classList.remove('dimmed');
   ui.workspaceGrid.classList.toggle('home-view', view === 'home');
   ui.workspaceGrid.classList.toggle('updates-view', view === 'updates');
+  ui.workspaceGrid.classList.toggle('well-view', view === 'well');
   if (view === 'well') { loadWellMessages().catch((error) => setWellError(error.message)); populateWellShareOptions(); }
-  if (view === 'updates') {
-    ui.workspaceGrid.style.display = 'block';
-    ui.workspaceGrid.style.width = '100%';
-    ui.workspaceGrid.style.gridTemplateColumns = 'minmax(0, 1fr)';
-    renderUpdates();
-  } else {
-    ui.workspaceGrid.style.display = '';
-    ui.workspaceGrid.style.width = '';
-    ui.workspaceGrid.style.gridTemplateColumns = '';
-  }
+  if (view === 'updates') renderUpdates();
+  // Views that hide the library sidebar must also release its grid column.
+  const fullWidthView = view === 'home' || view === 'updates' || view === 'well';
+  ui.workspaceGrid.style.display = fullWidthView ? 'block' : '';
+  ui.workspaceGrid.style.width = fullWidthView ? '100%' : '';
+  ui.workspaceGrid.style.gridTemplateColumns = fullWidthView ? 'minmax(0, 1fr)' : '';
   if (view === 'trash') renderTrash();
 }
 
