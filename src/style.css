@@ -143,3 +143,11 @@
 :root[data-theme="terminal"] .roadmap-intro{background:radial-gradient(ellipse at 80% 0%,#183d29 0%,#102219 60%,#0e1713 100%)}
 :root[data-theme="black"] .roadmap-intro{background:linear-gradient(135deg,#101010,#050505)}
 .content-body{font:1rem/1.8 var(--sans)}
+
+/* WELL must use the same full-width workspace treatment as Updates.
+   The sidebar is hidden in this view, so its former 280px grid track must disappear. */
+#workspaceGrid.well-view{display:block!important;width:100%!important;min-width:0!important;grid-template-columns:minmax(0,1fr)!important}
+#workspaceGrid.well-view>.main-pane{display:block!important;grid-column:1/-1!important;width:100%!important;max-width:none!important;min-width:0!important;padding:clamp(24px,4vw,56px) clamp(22px,5vw,72px) 64px!important;overflow:visible}
+#workspaceGrid.well-view #wellPanel{display:block!important;width:min(1100px,100%)!important;max-width:1100px!important;margin:0 auto!important;min-width:0}
+#workspaceGrid.well-view .well-messages{width:100%;min-width:0}
+@media(max-width:760px){#workspaceGrid.well-view>.main-pane{padding:24px 16px 50px!important}}
