@@ -27,3 +27,9 @@
 .roadmap-card ul{line-height:1.75}
 .roadmap-card.upcoming{border-color:#344638}
 @media(max-width:760px){.roadmap-releases{grid-template-columns:1fr}.roadmap-intro{padding:23px}}
+
+/* Full-width layouts when the library sidebar is hidden */
+.workspace-grid.home-view,.workspace-grid.updates-view{grid-template-columns:minmax(0,1fr)}
+.workspace-grid.home-view>.main-pane,.workspace-grid.updates-view>.main-pane{grid-column:1/-1;min-width:0;width:100%}
+.updates-panel{width:min(1100px,100%);max-width:1100px}
+.roadmap-intro{width:100%;max-width:none}
