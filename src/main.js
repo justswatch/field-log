@@ -76,6 +76,7 @@ let revisions = [];
 let revisionOffset = 0;
 let revisionHasMore = false;
 let revisionLoading = false;
+let revisionRequestId = 0;
 let libraryChannel = null;
 let presenceChannel = null;
 let wellChannel = null;
@@ -885,13 +886,16 @@ function renderReleaseDetails(revision) {
   return `<div class="release-counts"><span>ADDED ${counts.categories.Added}</span><span>CHANGED ${counts.categories.Changed}</span><span>REMOVED ${counts.categories.Removed}</span><span>${counts.total} TOTAL</span></div><div class="status-counts">${statuses}</div>${categoryHtml || '<p class="muted">No individual change items recorded.</p>'}<div class="release-notes"><h4>Release notes</h4><p>${escapeHtml(revision.release_notes || 'No release notes.')}</p></div><div class="release-snapshot-actions"><button class="quiet view-snapshot">VIEW SNAPSHOT</button>${isOwner ? '<button class="quiet restore-snapshot">RESTORE AS NEW RELEASE</button><button class="quiet danger-text delete-release">DELETE RELEASE</button>' : ''}</div>`;
 }
 async function loadRevisions(reset = true) {
-  if (!activeDocumentId || revisionLoading) return;
+  if (!activeDocumentId) return;
   if (reset) {
+    revisionRequestId++;
     revisions = [];
     revisionOffset = 0;
     revisionHasMore = true;
-  }
-  if (!revisionHasMore) return;
+    revisionLoading = false;
+  } else if (revisionLoading || !revisionHasMore) return;
+  const requestId = revisionRequestId;
+  const documentId = activeDocumentId;
   revisionLoading = true;
   if (ui.loadMoreReleasesBtn) {
     ui.loadMoreReleasesBtn.disabled = true;
@@ -901,9 +905,10 @@ async function loadRevisions(reset = true) {
   try {
     const { data, error } = await supabase.from('archive_doc_revisions')
       .select('id,document_id,author_id,version_label,title,content,kind,restore_of,created_at,release_status,release_notes,release_items')
-      .eq('document_id', activeDocumentId).order('created_at', { ascending: false }).order('id', { ascending: false })
+      .eq('document_id', documentId).order('created_at', { ascending: false }).order('id', { ascending: false })
       .range(revisionOffset, revisionOffset + PAGE_SIZE - 1);
     if (error) throw error;
+    if (requestId !== revisionRequestId || documentId !== activeDocumentId) return;
     const rows = data || [];
     const known = new Set(revisions.map((r) => String(r.id)));
     revisions.push(...rows.filter((r) => !known.has(String(r.id))));
@@ -912,11 +917,13 @@ async function loadRevisions(reset = true) {
     ui.releaseCount.textContent = String(revisions.length) + (revisionHasMore ? '+' : '');
     renderHistory();
   } finally {
-    revisionLoading = false;
-    if (ui.loadMoreReleasesBtn) {
-      ui.loadMoreReleasesBtn.classList.toggle('hidden', !revisionHasMore);
-      ui.loadMoreReleasesBtn.disabled = false;
-      ui.loadMoreReleasesBtn.textContent = 'LOAD OLDER RELEASES';
+    if (requestId === revisionRequestId) {
+      revisionLoading = false;
+      if (ui.loadMoreReleasesBtn) {
+        ui.loadMoreReleasesBtn.classList.toggle('hidden', !revisionHasMore);
+        ui.loadMoreReleasesBtn.disabled = false;
+        ui.loadMoreReleasesBtn.textContent = 'LOAD OLDER RELEASES';
+      }
     }
   }
 }
