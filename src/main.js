@@ -14,9 +14,16 @@ const WEBSITE_RELEASES = [
   { version: 'v1.0.0', codename: 'Foundation', date: 'Initial build', status: 'released', summary: 'Authenticated shared workspace with collaborative editing and immutable revision snapshots.', items: ['Supabase Auth and member allow-list.', 'Yjs real-time document collaboration.', 'Version snapshots and restore history.'] },
   { version: 'v1.1.0', codename: 'Resilience', date: '30 Nov 2026', status: 'released', summary: 'Improved Realtime stability and session handling.', items: ['Serialized browser auth-lock handling.', 'Realtime token synchronization and cached document channels.'] },
   { version: 'v1.2.0', codename: 'Ledger', date: '1 Dec 2026', status: 'released', summary: 'Introduced named saves, revision browsing, and website release notes.', items: ['Named revision snapshots.', 'Revision comparison and restore-as-new-version workflow.', 'Dedicated UPDATES view.'] },
-  { version: 'v1.3.0', codename: 'Shared Library', date: 'In progress', status: 'upcoming', summary: 'A shared folder and document library with owner-based write permissions.', items: ['One-level shared folders and multiple documents.', 'Read-all, write-own access enforced by database policies.', 'Document Active / Archived and Trash / Restore lifecycle.'] },
-  { version: 'v1.4.0', codename: 'Release Ledger', date: 'Planned', status: 'upcoming', summary: 'Structured personal-development releases.', items: ['Beta / Released release states.', 'Added / Changed / Removed items with individual progress statuses.', 'Immutable published releases and release-level counts.'] },
-  { version: 'v1.5.0', codename: 'Presence', date: 'Planned', status: 'upcoming', summary: 'Presence indicators and later workspace refinements.', items: ['Online, idle, and offline member counts.', 'Future customization and synchronization settings.'] },
+  { version: 'v1.3.0', codename: 'Nordic Pulse', date: 'In progress', status: 'upcoming', summary: 'Polish the shared workspace and establish the permanent personal changelog experience.', items: ['Publish this permanent member-visible master roadmap.', 'Provision a MY LIFE CHANGELOG starter document for every member without replacing existing records.', 'Refine loading, navigation, and release presentation.'] },
+  { version: 'v1.4.0', codename: 'Vice & Pine', date: 'Planned', status: 'upcoming', summary: 'A more expressive workspace with personal visual identity and member communication.', items: ['Nordic Forest, Vice City, Midnight Terminal, Paper Archive, and Pure Black themes.', 'Font selection and editor appearance preferences.', 'WELL: private member chat with replies, reactions, and release links.'] },
+  { version: 'v1.5.0', codename: 'Vault & Telemetry', date: 'Planned', status: 'upcoming', summary: 'Make the shared library and its activity easier to manage.', items: ['Folder and document multi-selection, bulk actions, move, restore, and permanent deletion safeguards.', 'Live ACTIVITY feed for document and release events.', 'Recently opened, favourites, sorting, and improved search.'] },
+  { version: 'v1.6.0', codename: 'Sentinel', date: 'Planned', status: 'upcoming', summary: 'Prepare the shared workspace for more members without weakening ownership boundaries.', items: ['Member invitations and role-based permissions.', 'Clear author attribution and security/session management.', 'Read-all, write-own document access remains enforced.'] },
+  { version: 'v1.7.0', codename: 'Muse', date: 'Planned', status: 'upcoming', summary: 'AI-assisted writing that understands personal change records.', items: ['Suggest Added, Changed, and Removed categories and Planning, Testing, Released, Stable, or Reverted statuses from natural-language writing.', 'Inline word and phrase completion accepted with Tab and dismissed with Escape.', 'AI release summaries, contradiction warnings, and slash commands.', 'Suggestions always require member approval; published releases are never silently rewritten.'] },
+  { version: 'v1.8.0', codename: 'Chronicle', date: 'Planned', status: 'upcoming', summary: 'A richer editor and a clearer view of how life changes over time.', items: ['Discord-inspired formatting: bold, italic, underline, strike, headings, lists, quotes, code, links, and dividers.', 'Keyboard shortcuts and structured release templates.', 'Compare releases side by side and search inside the archive.', 'Chronological personal development timeline.'] },
+  { version: 'v1.9.0', codename: 'Achievement', date: 'Planned', status: 'upcoming', summary: 'Recognize meaningful milestones without turning personal growth into a competition.', items: ['Achievement wall for writing, documentation, discipline, and consistency.', 'Character counts, published releases, documented changes, and completion percentages.', 'Lifetime achievements remain in the record even if habits later change.', 'Anti-gaming safeguards: repeated pasted text and empty activity do not count as progress.'] },
+  { version: 'v1.10.0', codename: 'Atmosphere', date: 'Planned', status: 'upcoming', summary: 'Personalize the atmosphere of the workspace.', items: ['Optional background music with play, pause, track selection, volume, and playlists.', 'Personal custom music uploads with private-by-default access.', 'Reduced motion, contrast, font size, and accessibility preferences.'] },
+  { version: 'v1.11.0', codename: 'Observatory', date: 'Planned', status: 'upcoming', summary: 'Understand long-term patterns and reflect on progress.', items: ['Habit consistency analytics based on recorded evidence.', 'Weekly and monthly reflection summaries.', 'Progress comparisons between releases, not competitive member rankings.', 'Searchable activity, notification preferences, and personal statistics.'] },
+  { version: 'v2.0.0', codename: 'Evolution', date: 'Long-term vision', status: 'upcoming', summary: 'A mature, scalable personal-development archive for a growing member community.', items: ['Mobile-first experience and accessibility improvements.', 'Integrated collaboration, AI-assisted documentation, and complete personal history.', 'Reliable, secure, scalable multi-member architecture.'] },
 ];
 
 const $ = (id) => document.getElementById(id);
@@ -96,8 +103,27 @@ function setView(view) {
   if (view === 'trash') renderTrash();
 }
 
+function renderRoadmap() {
+  if (!ui.updatesList) return;
+  const section = document.createElement('section');
+  section.className = 'roadmap-intro';
+  section.innerHTML = '<div class="roadmap-kicker">THE ARCHIVE · PRODUCT DIRECTION</div><h2>A record of change.<br><em>Built to make progress visible.</em></h2><p>Our public development roadmap. It shows what has shipped, what is being built, and what we intend to explore next. Planned items are goals, not delivery promises.</p><div class="roadmap-principles"><span>PERSONAL DEVELOPMENT FIRST</span><span>MEMBER-OWNED RECORDS</span><span>IMMUTABLE RELEASES</span></div>';
+  ui.updatesList.append(section);
+  const releases = document.createElement('div');
+  releases.className = 'roadmap-releases';
+  WEBSITE_RELEASES.forEach((release) => {
+    const card = document.createElement('article');
+    card.className = `update-card roadmap-card ${release.status}`;
+    const items = release.items.map((item) => `<li>${escapeHtml(item)}</li>`).join('');
+    card.innerHTML = `<div class="update-top"><h3>${escapeHtml(release.version)} <span>· ${escapeHtml(release.codename)}</span></h3><span class="release-badge ${release.status}">${release.status === 'released' ? 'RELEASED' : release.version === 'v1.3.0' ? 'IN PROGRESS' : 'PLANNED'}</span><time>${escapeHtml(release.date)}</time></div><p>${escapeHtml(release.summary)}</p><ul>${items}</ul>`;
+    releases.append(card);
+  });
+  ui.updatesList.append(releases);
+}
 function renderUpdates() {
   ui.updatesList.innerHTML = '';
+  renderRoadmap();
+  return;
   WEBSITE_RELEASES.forEach((release) => {
     const card = document.createElement('article');
     card.className = `update-card ${release.status}`;
