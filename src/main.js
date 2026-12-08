@@ -217,7 +217,7 @@ function setView(view) {
   if (view === 'updates') renderUpdates();
   // Views that hide the library sidebar must also release its grid column.
   const fullWidthView = view === 'home' || view === 'updates' || view === 'well';
-  ui.workspaceGrid.style.display = fullWidthView ? 'block' : '';
+  ui.workspaceGrid.style.display = fullWidthView ? 'grid' : '';
   ui.workspaceGrid.style.width = fullWidthView ? '100%' : '';
   ui.workspaceGrid.style.gridTemplateColumns = fullWidthView ? 'minmax(0, 1fr)' : '';
   if (view === 'trash') renderTrash();
