@@ -1,0 +1,4 @@
+window.ARCHIVE_CONFIG = {
+  supabaseUrl: 'https://smnmpqqsqydtvcnziztk.supabase.co',
+  supabasePublishableKey: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InNtbm1wcXFzcXlkdHZjbnppenRrIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODYwODc0NTcsImV4cCI6MjEwMTY2MzQ1N30.0NSRTAAqKPbq8Z-Vu83Uey16kC7ncK_a565sa7B4ySE'
+};
