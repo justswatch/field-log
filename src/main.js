@@ -99,6 +99,7 @@ function setView(view) {
   ui.librarySidebar.classList.toggle('hidden', view === 'home' || view === 'updates');
   ui.librarySidebar.classList.remove('dimmed');
   ui.workspace.classList.toggle('home-view', view === 'home');
+  ui.workspace.classList.toggle('updates-view', view === 'updates');
   if (view === 'updates') renderUpdates();
   if (view === 'trash') renderTrash();
 }
