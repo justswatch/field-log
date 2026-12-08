@@ -317,6 +317,64 @@ async function loadLibrary() {
   renderTrash();
   if (selectedFolderId && !folders.some((f) => f.id === selectedFolderId)) selectedFolderId = null;
 }
+async function ensureDefaultLifeChangelog() {
+  const existing = documents.find((doc) => doc.owner_id === currentUser.id && doc.title.toLowerCase() === 'my life changelog' && !doc.trashed_at);
+  if (existing) return;
+  let folder = folders.find((item) => item.created_by === currentUser.id && item.name === 'PERSONAL RECORDS');
+  if (!folder) {
+    const { data, error } = await supabase.from('archive_folders').insert({ name: 'PERSONAL RECORDS', created_by: currentUser.id }).select('*').single();
+    if (error) throw new Error(`Could not create your starter folder: ${error.message}`);
+    folder = data;
+  }
+  const template = [
+    '# MY LIFE CHANGELOG',
+    '',
+    '*A version-controlled record of personal development, habits, discipline, and lifestyle changes.*',
+    '',
+    '## Purpose',
+    '',
+    'This document records my personal evolution. Each release documents changes I have made, tested, maintained, or withdrawn. Published releases are immutable; corrections belong in a later release.',
+    '',
+    '## Change categories',
+    '',
+    '- **Added** — New habits, routines, and commitments.',
+    '- **Changed** — Existing habits or routines that have been modified.',
+    '- **Removed** — Behaviours, habits, or distractions I have eliminated.',
+    '',
+    '## Implementation statuses',
+    '',
+    '- **Planning** — Intended, but not yet implemented.',
+    '- **Testing** — Currently being experimented with.',
+    '- **Released** — Implemented and officially adopted.',
+    '- **Stable** — Consistently maintained over time.',
+    '- **Reverted** — Previously adopted, then withdrawn.',
+    '',
+    '## Release notes',
+    '',
+    'Use a version number and a clear title for each release. Record the reason for the change, what happened, and any useful evidence. Do not rewrite earlier releases.',
+    '',
+    '## First release',
+    '',
+    'Start with **V1.0 — Foundation** when ready. Add only changes that accurately describe your own experience.',
+    '',
+    '---',
+    '',
+    '*This is a starter template. Replace or expand it with your own record; nothing is pre-filled as a claim about your habits.*',
+  ].join('\n');
+  const { data: created, error } = await supabase.from('archive_documents').insert({
+    title: 'MY LIFE CHANGELOG', display_name: 'MY LIFE CHANGELOG',
+    owner_id: currentUser.id, folder_id: folder.id, status: 'active',
+  }).select('*').single();
+  if (error) throw new Error(`Could not create your starter document: ${error.message}`);
+  const starter = new Y.Doc();
+  starter.getText('title').insert(0, 'MY LIFE CHANGELOG');
+  starter.getText('body').insert(0, template);
+  const encoded = bytesToBase64(Y.encodeStateAsUpdate(starter));
+  const { error: updateError } = await supabase.from('archive_doc_updates').insert({ document_id: created.id, update_data: encoded });
+  starter.destroy();
+  if (updateError) console.error('Starter document created, but its template could not be seeded:', updateError);
+  await loadLibrary();
+}
 function renderFolders() {
   ui.folderList.innerHTML = '';
   ui.folderCount.textContent = folders.length;
@@ -718,6 +776,7 @@ async function enterWorkspace(user) {
   ui.authPanel.classList.add('hidden');
   ui.workspace.classList.remove('hidden');
   await loadLibrary();
+  await ensureDefaultLifeChangelog();
   await setupLibraryRealtime();
   await connectPresence();
   selectedFolderId = folders[0]?.id || null;
