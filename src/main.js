@@ -29,7 +29,7 @@ const WEBSITE_RELEASES = [
 const $ = (id) => document.getElementById(id);
 const ui = Object.fromEntries([
   'configError','authPanel','workspace','accountLine','accountLineTop','signOutBtn','authForm','email','password','authMessage','createAccountBtn','signInBtn',
-  'librarySidebar','trashPanel','folderList','folderCount','newFolderBtn','renameFolderBtn','deleteFolderBtn','documentCount','newDocumentBtn','documentSearch','documentList','trashViewBtn','trashCount','trashList',
+  'workspaceGrid','librarySidebar','trashPanel','folderList','folderCount','newFolderBtn','renameFolderBtn','deleteFolderBtn','documentCount','newDocumentBtn','documentSearch','documentList','trashViewBtn','trashCount','trashList',
   'welcomePanel','editorWorkspace','documentBreadcrumb','documentName','documentOwner','documentStatus','documentUpdated','moveFolderSelect','archiveDocumentBtn','trashDocumentBtn','readOnlyNotice','archivedNotice',
   'openReleaseComposerBtn','toggleHistoryBtn','releaseCount','docTitle','docBody','characterCount','draftState','releaseComposer','closeReleaseComposerBtn','releaseVersion','releaseTitle','releaseStatus','addReleaseItemBtn','releaseItemsEditor','releaseNotes','publishReleaseBtn',
   'historyPanel','historyList','deleteAllReleasesBtn','closeHistoryBtn','revisionPreview','updatesPanel','updatesList','presenceSummary','presenceMembers'
@@ -98,17 +98,17 @@ function setView(view) {
   document.querySelectorAll('.nav-tab').forEach((tab) => tab.classList.toggle('active', tab.dataset.view === view));
   ui.librarySidebar.classList.toggle('hidden', view === 'home' || view === 'updates');
   ui.librarySidebar.classList.remove('dimmed');
-  ui.workspace.classList.toggle('home-view', view === 'home');
-  ui.workspace.classList.toggle('updates-view', view === 'updates');
+  ui.workspaceGrid.classList.toggle('home-view', view === 'home');
+  ui.workspaceGrid.classList.toggle('updates-view', view === 'updates');
   if (view === 'updates') {
-    ui.workspace.style.display = 'block';
-    ui.workspace.style.width = '100%';
-    ui.workspace.style.gridTemplateColumns = 'minmax(0, 1fr)';
+    ui.workspaceGrid.style.display = 'block';
+    ui.workspaceGrid.style.width = '100%';
+    ui.workspaceGrid.style.gridTemplateColumns = 'minmax(0, 1fr)';
     renderUpdates();
   } else {
-    ui.workspace.style.display = '';
-    ui.workspace.style.width = '';
-    ui.workspace.style.gridTemplateColumns = '';
+    ui.workspaceGrid.style.display = '';
+    ui.workspaceGrid.style.width = '';
+    ui.workspaceGrid.style.gridTemplateColumns = '';
   }
   if (view === 'trash') renderTrash();
 }
