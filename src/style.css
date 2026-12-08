@@ -62,3 +62,18 @@
 #workspaceGrid.updates-view .roadmap-card{width:100%!important;min-width:0!important}
 #workspaceGrid.home-view{grid-template-columns:minmax(0,1fr)!important}
 @media(max-width:760px){#workspaceGrid.updates-view .roadmap-releases{grid-template-columns:minmax(0,1fr)!important}#workspaceGrid.updates-view>.main-pane{padding:24px 16px 50px!important}}
+
+/* Nordic Pulse · calm startup, clear release states, and navigation feedback */
+.app-loader{position:fixed;inset:0;z-index:1000;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;background:#101713;color:var(--text);transition:opacity .22s ease,visibility .22s ease}
+.app-loader.hidden{opacity:0;visibility:hidden;pointer-events:none}
+.loader-mark{font:600 13px var(--mono);letter-spacing:.14em;color:#dce9df}
+.loader-line{width:150px;height:2px;background:#26372c;overflow:hidden;position:relative;border-radius:3px}
+.loader-line:after{content:"";position:absolute;inset:0;width:42%;background:var(--green2);animation:archive-loading 1.15s ease-in-out infinite}
+.app-loader p{font:9px var(--mono);letter-spacing:.12em;text-transform:uppercase;color:var(--muted)}
+@keyframes archive-loading{from{transform:translateX(-110%)}to{transform:translateX(250%)}}
+.nav-tab{transition:color .16s ease,border-color .16s ease,background .16s ease}
+.nav-tab:focus-visible{outline:2px solid var(--green2);outline-offset:-4px}
+.release-badge.in-progress{color:#b9d8c0;border-color:#52795d;background:#1b3022}
+.roadmap-card.in-progress{border-color:#52795d;background:linear-gradient(135deg,#17271d,#121a15)}
+.roadmap-card.in-progress .update-top h3{color:#e0eee3}
+@media(prefers-reduced-motion:reduce){.app-loader,.nav-tab{transition:none}.loader-line:after{animation:none;width:100%}}
