@@ -186,3 +186,17 @@
 @media(max-width:760px){
   #workspaceGrid.well-view>.main-pane{padding:24px 16px 50px!important}
 }
+
+
+/* Vault & Telemetry · ownership-aware library multi-selection */
+.folder-row,.document-row{display:flex;align-items:center;gap:7px;min-width:0}
+.folder-row .folder-open-button,.document-row .document-open-button{flex:1;min-width:0;display:flex;align-items:center;gap:10px;text-align:left;border:0;background:transparent;color:inherit;padding:0;cursor:pointer;font:inherit}
+.folder-row .folder-open-button small{margin-left:auto;color:var(--dim);font:10px var(--mono)}
+.document-row .document-open-button .document-row-copy{min-width:0;display:grid;gap:3px}
+.document-row .document-open-button .document-row-copy strong,.document-row .document-open-button .document-row-copy small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bulk-select-checkbox{flex:0 0 auto;width:14px;height:14px;margin:0 2px 0 0;accent-color:var(--green2);cursor:pointer}
+.bulk-select-checkbox:disabled{opacity:.25;cursor:not-allowed}
+.bulk-selection-toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:7px;margin-top:12px;padding:10px;background:var(--panel);border:1px solid var(--line);border-radius:5px}
+.bulk-selection-summary{flex:1 0 100%;color:var(--muted);font:9px var(--mono);letter-spacing:.05em}
+.bulk-selection-toolbar button{font-size:9px;padding:6px 7px}
+.folder-row .folder-open-button:focus-visible,.document-row .document-open-button:focus-visible{outline:1px solid var(--green2);outline-offset:3px}
