@@ -31,7 +31,7 @@
         <button class="nav-tab" data-view="library">LIBRARY</button>
         <button class="nav-tab" data-view="updates">UPDATES</button>
       </nav>
-      <div class="account-tools"><span id="accountLineTop"></span><button id="signOutBtn" class="quiet" type="button">SIGN OUT</button></div>
+      <div class="account-tools"><span id="accountLineTop"></span><button id="settingsBtn" class="quiet" type="button">SETTINGS</button><button id="signOutBtn" class="quiet" type="button">SIGN OUT</button></div>
     </header>
 
     <div class="workspace-grid" id="workspaceGrid">
@@ -112,6 +112,19 @@
       </section>
     </div>
 
+    <section id="settingsPanel" class="settings-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+      <div class="settings-dialog">
+        <div class="panel-heading"><div><div class="eyebrow">PERSONAL WORKSPACE</div><h2 id="settingsTitle">Appearance</h2></div><button id="closeSettingsBtn" class="quiet" type="button">CLOSE</button></div>
+        <label class="settings-field">Theme<select id="themeSelect">
+          <option value="nordic">Nordic Forest</option><option value="vice">Vice City</option><option value="terminal">Midnight Terminal</option><option value="paper">Paper Archive</option><option value="black">Pure Black</option>
+        </select></label>
+        <label class="settings-field">Interface font<select id="fontSelect">
+          <option value="inter">Inter / System</option><option value="georgia">Georgia</option><option value="mono">Monospace</option><option value="arial">Arial</option>
+        </select></label>
+        <label class="settings-field">Text size <span id="fontSizeValue">100%</span><input id="fontSizeRange" type="range" min="90" max="125" step="5" value="100" /></label>
+        <p class="settings-hint">These preferences are saved in this browser for your account. They do not change how other members see the workspace.</p>
+      </div>
+    </section>
     <footer class="presence-bar"><div id="presenceSummary"><span class="presence-dot online"></span> 0 ONLINE <span class="presence-dot idle"></span> 0 IDLE <span class="presence-dot offline"></span> 0 OFFLINE</div><div id="presenceMembers"></div></footer>
   </main>
 
