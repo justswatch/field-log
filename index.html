@@ -29,7 +29,7 @@
       <nav class="main-nav">
         <button class="nav-tab active" data-view="home">HOME</button>
         <button class="nav-tab" data-view="library">LIBRARY</button>
-        <button class="nav-tab" data-view="updates">UPDATES</button>
+        <button class="nav-tab" data-view="updates">UPDATES</button><button class="nav-tab" data-view="well">WELL</button>
       </nav>
       <div class="account-tools"><span id="accountLineTop"></span><button id="settingsBtn" class="quiet" type="button">SETTINGS</button><button id="signOutBtn" class="quiet" type="button">SIGN OUT</button></div>
     </header>
@@ -102,6 +102,16 @@
           <div id="revisionPreview" class="revision-preview hidden"></div>
         </section>
 
+        <section id="wellPanel" class="well-panel hidden">
+          <div class="well-heading"><div><div class="eyebrow">THE ARCHIVE · MEMBER SPACE</div><h1>WELL</h1><p>A private room for members. Keep the conversation useful, thoughtful, and connected to the work.</p></div><span class="well-private">● PRIVATE MEMBER SPACE</span></div>
+          <div id="wellMessages" class="well-messages" aria-live="polite"><div class="empty-state">Loading conversation…</div></div>
+          <div id="wellReplying" class="well-replying hidden"><span id="wellReplyingText"></span><button id="wellCancelReply" class="quiet" type="button">CANCEL</button></div>
+          <form id="wellForm" class="well-composer">
+            <textarea id="wellInput" rows="2" maxlength="4000" placeholder="Write a message…" aria-label="Message"></textarea>
+            <div class="well-composer-foot"><span>Enter to send · Shift + Enter for a new line</span><button class="primary" id="wellSendBtn" type="submit">SEND MESSAGE</button></div>
+          </form>
+          <div class="well-share"><label>Share a document or release<select id="wellShareDocument"><option value="">Choose a document…</option></select></label><button id="wellShareBtn" class="quiet" type="button">SHARE LINK</button></div>
+        </section>
         <section id="updatesPanel" class="updates-panel hidden">
           <div class="eyebrow">THE ARCHIVE · SOFTWARE CHANGELOG</div><h1>Website updates</h1><p class="muted">Changes to the application itself, separate from members’ personal life changelogs.</p><div id="updatesList" class="updates-list"></div>
         </section>
