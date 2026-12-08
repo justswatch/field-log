@@ -798,7 +798,10 @@ async function enterWorkspace(user) {
   await ensureDefaultLifeChangelog();
   await setupLibraryRealtime();
   await connectPresence();
-  selectedFolderId = folders[0]?.id || null;
+  const ownFolderName = (currentMember?.display_name || currentUser.email?.split('@')[0] || '').trim().toUpperCase();
+  const ownFolder = folders.find((folder) => folder.created_by === currentUser.id && folder.name.toUpperCase() === ownFolderName);
+  const ownChangelog = documents.find((doc) => doc.owner_id === currentUser.id && doc.title.toLowerCase() === 'my life changelog' && !doc.trashed_at);
+  selectedFolderId = ownFolder?.id || ownChangelog?.folder_id || folders[0]?.id || null;
   renderFolders(); renderDocumentList();
   setView('home');
 }
