@@ -15,7 +15,7 @@ const WEBSITE_RELEASES = [
   { version: 'v1.1.0', codename: 'Resilience', date: '30 Nov 2026', status: 'released', summary: 'Improved Realtime stability and session handling.', items: ['Serialized browser auth-lock handling.', 'Realtime token synchronization and cached document channels.'] },
   { version: 'v1.2.0', codename: 'Ledger', date: '1 Dec 2026', status: 'released', summary: 'Introduced named saves, revision browsing, and website release notes.', items: ['Named revision snapshots.', 'Revision comparison and restore-as-new-version workflow.', 'Dedicated UPDATES view.'] },
   { version: 'v1.3.0', codename: 'Nordic Pulse', date: 'CURRENT RELEASE', status: 'in-progress', summary: 'Polish the shared workspace and establish the permanent personal changelog experience.', items: ['Publish this permanent member-visible master roadmap.', 'Provision a MY LIFE CHANGELOG starter document for every member without replacing existing records.', 'Refine loading, navigation, and release presentation.'] },
-  { version: 'v1.4.0', codename: 'Vice & Pine', date: 'CURRENT DEVELOPMENT', status: 'in-progress', summary: 'Personalize the workspace with distinct visual themes and readable typography. WELL member communication follows as the next feature in this release.', items: ['Nordic Forest, Vice City, Midnight Terminal, Paper Archive, and Pure Black themes.', 'Font selection and adjustable interface text size, saved per member and per browser.', 'WELL: private member chat with replies, reactions, and release links — next in this release.'] },
+  { version: 'v1.4.0', codename: 'Vice & Pine', date: 'CURRENT DEVELOPMENT', status: 'in-progress', summary: 'Personalize the workspace with distinct visual themes and readable typography. WELL member communication follows as the next feature in this release.', items: ['Nordic Forest, Vice City, Midnight Terminal, Paper Archive, and Pure Black themes.', 'Font selection and adjustable interface text size, saved per member and per browser.', 'WELL: private member chat with replies, emoji reactions, and document or immutable release links.'] },
   { version: 'v1.5.0', codename: 'Vault & Telemetry', date: 'Planned', status: 'upcoming', summary: 'Make the shared library and its activity easier to manage.', items: ['Folder and document multi-selection, bulk actions, move, restore, and permanent deletion safeguards.', 'Live ACTIVITY feed for document and release events.', 'Recently opened, favourites, sorting, and improved search.'] },
   { version: 'v1.6.0', codename: 'Sentinel', date: 'Planned', status: 'upcoming', summary: 'Prepare the shared workspace for more members without weakening ownership boundaries.', items: ['Member invitations and role-based permissions.', 'Clear author attribution and security/session management.', 'Read-all, write-own document access remains enforced.'] },
   { version: 'v1.7.0', codename: 'Muse', date: 'Planned', status: 'upcoming', summary: 'AI-assisted writing that understands personal change records.', items: ['Suggest Added, Changed, and Removed categories and Planning, Testing, Released, Stable, or Reverted statuses from natural-language writing.', 'Inline word and phrase completion accepted with Tab and dismissed with Escape.', 'AI release summaries, contradiction warnings, and slash commands.', 'Suggestions always require member approval; published releases are never silently rewritten.'] },
@@ -124,12 +124,12 @@ async function populateWellShareOptions() {
 }
 async function loadWellMessages() {
   const [{ data: messageRows, error: messageError }, { data: reactionRows, error: reactionError }] = await Promise.all([
-    supabase.from('archive_well_messages').select('*').order('created_at', { ascending: true }).limit(100),
+    supabase.from('archive_well_messages').select('*').order('created_at', { ascending: false }).limit(100),
     supabase.from('archive_well_reactions').select('*'),
   ]);
   if (messageError) throw messageError;
   if (reactionError) throw reactionError;
-  wellMessages = messageRows || [];
+  wellMessages = (messageRows || []).slice().reverse();
   renderWellMessages(reactionRows || []);
   if (!wellChannel) {
     wellChannel = supabase.channel('archive:well-room');
@@ -153,7 +153,7 @@ function renderWellMessages(reactionRows = []) {
     article.innerHTML = `<div class="well-message-meta"><strong>${escapeHtml(author)}</strong><time>${escapeHtml(formatDate(message.created_at))}</time></div>${reply ? `<div class="well-quoted">↳ ${escapeHtml(membersById.get(reply.author_id) || 'MEMBER')}: ${escapeHtml(reply.body.slice(0,160))}</div>` : ''}<p class="well-message-body">${escapeHtml(message.body).replace(/\n/g,'<br>')}</p>${linkedDoc ? `<button class="well-document-link" type="button">▤ ${escapeHtml(linkedDoc.title)} ${message.revision_id ? '· RELEASE LINK' : '· DOCUMENT'}</button>` : ''}<div class="well-message-actions"><button class="well-reply-btn" type="button">REPLY</button><div class="well-reactions">${grouped.map((item) => `<button class="well-reaction ${item.mine ? 'mine' : ''}" type="button" data-emoji="${item.emoji}">${item.emoji} <span>${item.count}</span></button>`).join('')}${['👍','❤️','😂','🔥','🎯','👏','💡'].filter((emoji) => !grouped.some((item) => item.emoji === emoji)).map((emoji) => `<button class="well-reaction-add" type="button" data-emoji="${emoji}" aria-label="React with ${emoji}">${emoji}</button>`).join('')}</div></div>`;
     article.querySelector('.well-reply-btn').addEventListener('click', () => { wellReplyTo = message.id; ui.wellReplyingText.textContent = `Replying to ${author}: ${message.body.slice(0,90)}`; ui.wellReplying.classList.remove('hidden'); ui.wellInput.focus(); });
     article.querySelectorAll('[data-emoji]').forEach((button) => button.addEventListener('click', () => toggleWellReaction(message.id, button.dataset.emoji)));
-    if (linkedDoc) article.querySelector('.well-document-link').addEventListener('click', () => openDocument(linkedDoc.id));
+    if (linkedDoc) article.querySelector('.well-document-link').addEventListener('click', async () => { await openDocument(linkedDoc.id); if (message.revision_id) { await loadRevisions(true); const linkedRelease = revisions.find((revision) => String(revision.id) === String(message.revision_id)); if (linkedRelease) viewRevision(linkedRelease); } });
     ui.wellMessages.append(article);
   });
   ui.wellMessages.scrollTop = ui.wellMessages.scrollHeight;
