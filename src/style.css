@@ -151,3 +151,38 @@
 #workspaceGrid.well-view #wellPanel{display:block!important;width:min(1100px,100%)!important;max-width:1100px!important;margin:0 auto!important;min-width:0}
 #workspaceGrid.well-view .well-messages{width:100%;min-width:0}
 @media(max-width:760px){#workspaceGrid.well-view>.main-pane{padding:24px 16px 50px!important}}
+
+/* WELL final geometry override: occupy the entire workspace, not a centered column. */
+#workspaceGrid.well-view{
+  display:grid!important;
+  grid-template-columns:minmax(0,1fr)!important;
+  width:100%!important;
+  max-width:none!important;
+  min-width:0!important;
+}
+#workspaceGrid.well-view>aside.library-sidebar{display:none!important}
+#workspaceGrid.well-view>.main-pane{
+  display:block!important;
+  grid-column:1/-1!important;
+  width:100%!important;
+  max-width:none!important;
+  min-width:0!important;
+  margin:0!important;
+  padding:clamp(24px,4vw,56px) clamp(22px,5vw,72px) 64px!important;
+}
+#workspaceGrid.well-view>#wellPanel{width:100%!important;max-width:none!important}
+#workspaceGrid.well-view .well-panel{
+  display:block!important;
+  width:100%!important;
+  max-width:none!important;
+  min-width:0!important;
+  margin:0!important;
+}
+#workspaceGrid.well-view .well-heading,
+#workspaceGrid.well-view .well-messages,
+#workspaceGrid.well-view .well-composer,
+#workspaceGrid.well-view .well-share,
+#workspaceGrid.well-view .well-replying{width:100%!important;max-width:none!important}
+@media(max-width:760px){
+  #workspaceGrid.well-view>.main-pane{padding:24px 16px 50px!important}
+}
