@@ -32,7 +32,7 @@ const ui = Object.fromEntries([
   'workspaceGrid','librarySidebar','trashPanel','folderList','folderCount','newFolderBtn','renameFolderBtn','deleteFolderBtn','documentCount','newDocumentBtn','documentSearch','documentList','trashViewBtn','trashCount','trashList',
   'welcomePanel','editorWorkspace','documentBreadcrumb','documentName','documentOwner','documentStatus','documentUpdated','moveFolderSelect','archiveDocumentBtn','trashDocumentBtn','readOnlyNotice','archivedNotice',
   'openReleaseComposerBtn','toggleHistoryBtn','releaseCount','docTitle','docBody','characterCount','draftState','releaseComposer','closeReleaseComposerBtn','releaseVersion','releaseTitle','releaseStatus','addReleaseItemBtn','releaseItemsEditor','releaseNotes','publishReleaseBtn',
-  'historyPanel','historyList','deleteAllReleasesBtn','closeHistoryBtn','revisionPreview','updatesPanel','updatesList','presenceSummary','presenceMembers'
+  'historyPanel','historyList','deleteAllReleasesBtn','closeHistoryBtn','revisionPreview','updatesPanel','updatesList','wellPanel','wellMessages','wellForm','wellInput','wellSendBtn','wellReplying','wellReplyingText','wellCancelReply','wellShareDocument','wellShareBtn','presenceSummary','presenceMembers'
 ].map((id) => [id, $(id)]));
 
 const localLockTails = new Map();
@@ -74,6 +74,9 @@ let revisions = [];
 let revisionOffset = 0;
 let libraryChannel = null;
 let presenceChannel = null;
+let wellChannel = null;
+let wellMessages = [];
+let wellReplyTo = null;
 let presenceHeartbeat = null;
 let activityAt = Date.now();
 let lastPresenceTrackAt = 0;
@@ -107,6 +110,87 @@ function applyAppearance(prefs, syncControls = true) {
 }
 function openSettings() { loadAppearance(); ui.settingsPanel.classList.remove('hidden'); ui.themeSelect.focus(); }
 function closeSettings() { ui.settingsPanel.classList.add('hidden'); ui.settingsBtn.focus(); }
+function setWellError(message) {
+  ui.wellMessages.innerHTML = `<div class="empty-state">WELL could not load: ${escapeHtml(message)}</div>`;
+}
+function clearWellReply() {
+  wellReplyTo = null;
+  ui.wellReplying.classList.add('hidden');
+  ui.wellReplyingText.textContent = '';
+}
+async function populateWellShareOptions() {
+  const available = documents.filter((doc) => !doc.trashed_at);
+  ui.wellShareDocument.innerHTML = '<option value="">Choose a document…</option>' + available.map((doc) => `<option value="${escapeHtml(doc.id)}">${escapeHtml(doc.title)} · ${escapeHtml(memberName(doc.owner_id))}</option>`).join('');
+}
+async function loadWellMessages() {
+  const [{ data: messageRows, error: messageError }, { data: reactionRows, error: reactionError }] = await Promise.all([
+    supabase.from('archive_well_messages').select('*').order('created_at', { ascending: true }).limit(100),
+    supabase.from('archive_well_reactions').select('*'),
+  ]);
+  if (messageError) throw messageError;
+  if (reactionError) throw reactionError;
+  wellMessages = messageRows || [];
+  renderWellMessages(reactionRows || []);
+  if (!wellChannel) {
+    wellChannel = supabase.channel('archive:well-room');
+    wellChannel.on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'archive_well_messages' }, () => loadWellMessages().catch((error) => setWellError(error.message)));
+    wellChannel.on('postgres_changes', { event: '*', schema: 'public', table: 'archive_well_reactions' }, () => loadWellMessages().catch((error) => setWellError(error.message)));
+    wellChannel.subscribe((status) => { if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') setWellError('Realtime connection interrupted. Reload WELL to reconnect.'); });
+  }
+}
+function renderWellMessages(reactionRows = []) {
+  const byId = new Map(wellMessages.map((message) => [message.id, message]));
+  ui.wellMessages.innerHTML = '';
+  if (!wellMessages.length) { ui.wellMessages.innerHTML = '<div class="well-empty"><span>✳</span><strong>A quiet beginning.</strong><p>Use this space to share thoughts, updates, and encouragement.</p></div>'; return; }
+  wellMessages.forEach((message) => {
+    const author = membersById.get(message.author_id) || 'MEMBER';
+    const reply = message.reply_to ? byId.get(message.reply_to) : null;
+    const linkedDoc = message.document_id ? documents.find((doc) => doc.id === message.document_id) : null;
+    const reactions = reactionRows.filter((reaction) => reaction.message_id === message.id);
+    const grouped = [...new Set(reactions.map((reaction) => reaction.emoji))].map((emoji) => ({ emoji, count: reactions.filter((reaction) => reaction.emoji === emoji).length, mine: reactions.some((reaction) => reaction.emoji === emoji && reaction.user_id === currentUser.id) }));
+    const article = document.createElement('article');
+    article.className = 'well-message';
+    article.innerHTML = `<div class="well-message-meta"><strong>${escapeHtml(author)}</strong><time>${escapeHtml(formatDate(message.created_at))}</time></div>${reply ? `<div class="well-quoted">↳ ${escapeHtml(membersById.get(reply.author_id) || 'MEMBER')}: ${escapeHtml(reply.body.slice(0,160))}</div>` : ''}<p class="well-message-body">${escapeHtml(message.body).replace(/\n/g,'<br>')}</p>${linkedDoc ? `<button class="well-document-link" type="button">▤ ${escapeHtml(linkedDoc.title)} ${message.revision_id ? '· RELEASE LINK' : '· DOCUMENT'}</button>` : ''}<div class="well-message-actions"><button class="well-reply-btn" type="button">REPLY</button><div class="well-reactions">${grouped.map((item) => `<button class="well-reaction ${item.mine ? 'mine' : ''}" type="button" data-emoji="${item.emoji}">${item.emoji} <span>${item.count}</span></button>`).join('')}${['👍','❤️','😂','🔥','🎯','👏','💡'].filter((emoji) => !grouped.some((item) => item.emoji === emoji)).map((emoji) => `<button class="well-reaction-add" type="button" data-emoji="${emoji}" aria-label="React with ${emoji}">${emoji}</button>`).join('')}</div></div>`;
+    article.querySelector('.well-reply-btn').addEventListener('click', () => { wellReplyTo = message.id; ui.wellReplyingText.textContent = `Replying to ${author}: ${message.body.slice(0,90)}`; ui.wellReplying.classList.remove('hidden'); ui.wellInput.focus(); });
+    article.querySelectorAll('[data-emoji]').forEach((button) => button.addEventListener('click', () => toggleWellReaction(message.id, button.dataset.emoji)));
+    if (linkedDoc) article.querySelector('.well-document-link').addEventListener('click', () => openDocument(linkedDoc.id));
+    ui.wellMessages.append(article);
+  });
+  ui.wellMessages.scrollTop = ui.wellMessages.scrollHeight;
+}
+async function sendWellMessage(event) {
+  event.preventDefault();
+  const body = ui.wellInput.value.trim();
+  if (!body) return;
+  ui.wellSendBtn.disabled = true;
+  const { error } = await supabase.from('archive_well_messages').insert({ author_id: currentUser.id, body, reply_to: wellReplyTo });
+  ui.wellSendBtn.disabled = false;
+  if (error) { setWellError(error.message); return; }
+  ui.wellInput.value = '';
+  clearWellReply();
+  await loadWellMessages();
+}
+async function toggleWellReaction(messageId, emoji) {
+  const existing = await supabase.from('archive_well_reactions').select('id').eq('message_id', messageId).eq('user_id', currentUser.id).eq('emoji', emoji).maybeSingle();
+  if (existing.error) { setWellError(existing.error.message); return; }
+  const result = existing.data
+    ? await supabase.from('archive_well_reactions').delete().eq('id', existing.data.id)
+    : await supabase.from('archive_well_reactions').insert({ message_id: messageId, user_id: currentUser.id, emoji });
+  if (result.error) { setWellError(result.error.message); return; }
+  await loadWellMessages();
+}
+async function shareWellDocument() {
+  const documentId = ui.wellShareDocument.value;
+  const doc = documents.find((item) => item.id === documentId && !item.trashed_at);
+  if (!doc) { alert('Choose a document to share.'); return; }
+  const { data: releases, error } = await supabase.from('archive_doc_revisions').select('id,version_label,release_items,release_notes').eq('document_id', doc.id).order('created_at', { ascending: false }).limit(20);
+  if (error) { setWellError(error.message); return; }
+  const release = (releases || []).find((item) => Array.isArray(item.release_items) && item.release_items.length);
+  const label = release ? `Shared release ${release.version_label || ''} from ${doc.title}`.trim() : `Shared document: ${doc.title}`;
+  const { error: sendError } = await supabase.from('archive_well_messages').insert({ author_id: currentUser.id, body: label, document_id: doc.id, revision_id: release?.id || null });
+  if (sendError) { setWellError(sendError.message); return; }
+  await loadWellMessages();
+}
 function setAuthMessage(message, kind = 'muted') { ui.authMessage.textContent = message; ui.authMessage.className = `small ${kind}`; }
 function setDraftState(message, kind = '') { ui.draftState.textContent = message; ui.draftState.className = `draft-state ${kind}`; }
 function formatDate(value) {
@@ -120,13 +204,15 @@ function setView(view) {
   ui.welcomePanel.classList.toggle('hidden', view !== 'home');
   ui.editorWorkspace.classList.toggle('hidden', view !== 'library' || !activeDocument);
   ui.updatesPanel.classList.toggle('hidden', view !== 'updates');
+  ui.wellPanel.classList.toggle('hidden', view !== 'well');
   ui.trashPanel = $('trashPanel');
   ui.trashPanel.classList.toggle('hidden', view !== 'trash');
   document.querySelectorAll('.nav-tab').forEach((tab) => { const current = tab.dataset.view === view; tab.classList.toggle('active', current); if (current) tab.setAttribute('aria-current', 'page'); else tab.removeAttribute('aria-current'); });
-  ui.librarySidebar.classList.toggle('hidden', view === 'home' || view === 'updates');
+  ui.librarySidebar.classList.toggle('hidden', view === 'home' || view === 'updates' || view === 'well');
   ui.librarySidebar.classList.remove('dimmed');
   ui.workspaceGrid.classList.toggle('home-view', view === 'home');
   ui.workspaceGrid.classList.toggle('updates-view', view === 'updates');
+  if (view === 'well') { loadWellMessages().catch((error) => setWellError(error.message)); populateWellShareOptions(); }
   if (view === 'updates') {
     ui.workspaceGrid.style.display = 'block';
     ui.workspaceGrid.style.width = '100%';
@@ -870,6 +956,7 @@ async function teardownWorkspace() {
   docStates.clear();
   if (libraryChannel) { try { await supabase.removeChannel(libraryChannel); } catch {} libraryChannel = null; }
   if (presenceChannel) { try { await supabase.removeChannel(presenceChannel); } catch {} presenceChannel = null; }
+  if (wellChannel) { try { await supabase.removeChannel(wellChannel); } catch {} wellChannel = null; }
   currentUser = null; currentMember = null; active = null; activeDocument = null; activeDocumentId = null;
   return true;
 }
@@ -896,6 +983,10 @@ async function initAuth() {
 }
 
 function setupEvents() {
+  ui.wellForm.addEventListener('submit', sendWellMessage);
+  ui.wellInput.addEventListener('keydown', (event) => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); ui.wellForm.requestSubmit(); } });
+  ui.wellCancelReply.addEventListener('click', clearWellReply);
+  ui.wellShareBtn.addEventListener('click', shareWellDocument);
   ui.settingsBtn.addEventListener('click', openSettings);
   ui.closeSettingsBtn.addEventListener('click', closeSettings);
   ui.settingsPanel.addEventListener('click', (event) => { if (event.target === ui.settingsPanel) closeSettings(); });
