@@ -33,3 +33,21 @@
 .workspace-grid.home-view>.main-pane,.workspace-grid.updates-view>.main-pane{grid-column:1/-1;min-width:0;width:100%}
 .updates-panel{width:min(1100px,100%);max-width:1100px}
 .roadmap-intro{width:100%;max-width:none}
+
+/* Definitive Updates layout: leave the two-column library grid entirely */
+.workspace-grid.updates-view{display:block!important;width:100%;min-width:0}
+.workspace-grid.updates-view>.main-pane{display:block!important;width:100%!important;max-width:none!important;min-width:0!important;padding:clamp(24px,4vw,56px) clamp(22px,5vw,72px) 64px!important;overflow:visible}
+.workspace-grid.updates-view>.main-pane>.updates-panel{display:block!important;width:100%!important;max-width:1120px!important;margin:0 auto!important;min-width:0}
+.workspace-grid.updates-view .updates-panel>h1{max-width:none!important;font-size:clamp(38px,5vw,58px)!important;line-height:1.1!important;white-space:normal}
+.workspace-grid.updates-view .updates-panel>.muted{max-width:760px!important;line-height:1.7}
+.workspace-grid.updates-view .updates-list{width:100%;min-width:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin-top:28px}
+.workspace-grid.updates-view .roadmap-intro{grid-column:1/-1;width:100%;max-width:none;min-width:0;padding:clamp(28px,5vw,60px)}
+.workspace-grid.updates-view .roadmap-intro h2{max-width:900px;font-size:clamp(38px,6vw,72px);line-height:1.04}
+.workspace-grid.updates-view .roadmap-intro p{max-width:760px}
+.workspace-grid.updates-view .roadmap-releases{grid-column:1/-1;width:100%;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.workspace-grid.updates-view .roadmap-card{min-width:0}
+@media(max-width:760px){
+.workspace-grid.updates-view>.main-pane{padding:24px 16px 50px!important}
+.workspace-grid.updates-view .updates-list,.workspace-grid.updates-view .roadmap-releases{grid-template-columns:minmax(0,1fr)}
+.workspace-grid.updates-view .roadmap-intro{padding:24px}
+}
