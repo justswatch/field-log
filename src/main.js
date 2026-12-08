@@ -14,7 +14,7 @@ const WEBSITE_RELEASES = [
   { version: 'v1.0.0', codename: 'Foundation', date: 'Initial build', status: 'released', summary: 'Authenticated shared workspace with collaborative editing and immutable revision snapshots.', items: ['Supabase Auth and member allow-list.', 'Yjs real-time document collaboration.', 'Version snapshots and restore history.'] },
   { version: 'v1.1.0', codename: 'Resilience', date: '30 Nov 2026', status: 'released', summary: 'Improved Realtime stability and session handling.', items: ['Serialized browser auth-lock handling.', 'Realtime token synchronization and cached document channels.'] },
   { version: 'v1.2.0', codename: 'Ledger', date: '1 Dec 2026', status: 'released', summary: 'Introduced named saves, revision browsing, and website release notes.', items: ['Named revision snapshots.', 'Revision comparison and restore-as-new-version workflow.', 'Dedicated UPDATES view.'] },
-  { version: 'v1.3.0', codename: 'Nordic Pulse', date: 'In progress', status: 'upcoming', summary: 'Polish the shared workspace and establish the permanent personal changelog experience.', items: ['Publish this permanent member-visible master roadmap.', 'Provision a MY LIFE CHANGELOG starter document for every member without replacing existing records.', 'Refine loading, navigation, and release presentation.'] },
+  { version: 'v1.3.0', codename: 'Nordic Pulse', date: 'CURRENT RELEASE', status: 'in-progress', summary: 'Polish the shared workspace and establish the permanent personal changelog experience.', items: ['Publish this permanent member-visible master roadmap.', 'Provision a MY LIFE CHANGELOG starter document for every member without replacing existing records.', 'Refine loading, navigation, and release presentation.'] },
   { version: 'v1.4.0', codename: 'Vice & Pine', date: 'Planned', status: 'upcoming', summary: 'A more expressive workspace with personal visual identity and member communication.', items: ['Nordic Forest, Vice City, Midnight Terminal, Paper Archive, and Pure Black themes.', 'Font selection and editor appearance preferences.', 'WELL: private member chat with replies, reactions, and release links.'] },
   { version: 'v1.5.0', codename: 'Vault & Telemetry', date: 'Planned', status: 'upcoming', summary: 'Make the shared library and its activity easier to manage.', items: ['Folder and document multi-selection, bulk actions, move, restore, and permanent deletion safeguards.', 'Live ACTIVITY feed for document and release events.', 'Recently opened, favourites, sorting, and improved search.'] },
   { version: 'v1.6.0', codename: 'Sentinel', date: 'Planned', status: 'upcoming', summary: 'Prepare the shared workspace for more members without weakening ownership boundaries.', items: ['Member invitations and role-based permissions.', 'Clear author attribution and security/session management.', 'Read-all, write-own document access remains enforced.'] },
@@ -28,7 +28,7 @@ const WEBSITE_RELEASES = [
 
 const $ = (id) => document.getElementById(id);
 const ui = Object.fromEntries([
-  'configError','authPanel','workspace','accountLine','accountLineTop','signOutBtn','authForm','email','password','authMessage','createAccountBtn','signInBtn',
+  'appLoader','configError','authPanel','workspace','accountLine','accountLineTop','signOutBtn','authForm','email','password','authMessage','createAccountBtn','signInBtn',
   'workspaceGrid','librarySidebar','trashPanel','folderList','folderCount','newFolderBtn','renameFolderBtn','deleteFolderBtn','documentCount','newDocumentBtn','documentSearch','documentList','trashViewBtn','trashCount','trashList',
   'welcomePanel','editorWorkspace','documentBreadcrumb','documentName','documentOwner','documentStatus','documentUpdated','moveFolderSelect','archiveDocumentBtn','trashDocumentBtn','readOnlyNotice','archivedNotice',
   'openReleaseComposerBtn','toggleHistoryBtn','releaseCount','docTitle','docBody','characterCount','draftState','releaseComposer','closeReleaseComposerBtn','releaseVersion','releaseTitle','releaseStatus','addReleaseItemBtn','releaseItemsEditor','releaseNotes','publishReleaseBtn',
@@ -95,7 +95,7 @@ function setView(view) {
   ui.updatesPanel.classList.toggle('hidden', view !== 'updates');
   ui.trashPanel = $('trashPanel');
   ui.trashPanel.classList.toggle('hidden', view !== 'trash');
-  document.querySelectorAll('.nav-tab').forEach((tab) => tab.classList.toggle('active', tab.dataset.view === view));
+  document.querySelectorAll('.nav-tab').forEach((tab) => { const current = tab.dataset.view === view; tab.classList.toggle('active', current); if (current) tab.setAttribute('aria-current', 'page'); else tab.removeAttribute('aria-current'); });
   ui.librarySidebar.classList.toggle('hidden', view === 'home' || view === 'updates');
   ui.librarySidebar.classList.remove('dimmed');
   ui.workspaceGrid.classList.toggle('home-view', view === 'home');
@@ -125,7 +125,7 @@ function renderRoadmap() {
     const card = document.createElement('article');
     card.className = `update-card roadmap-card ${release.status}`;
     const items = release.items.map((item) => `<li>${escapeHtml(item)}</li>`).join('');
-    card.innerHTML = `<div class="update-top"><h3>${escapeHtml(release.version)} <span>· ${escapeHtml(release.codename)}</span></h3><span class="release-badge ${release.status}">${release.status === 'released' ? 'RELEASED' : release.version === 'v1.3.0' ? 'IN PROGRESS' : 'PLANNED'}</span><time>${escapeHtml(release.date)}</time></div><p>${escapeHtml(release.summary)}</p><ul>${items}</ul>`;
+    card.innerHTML = `<div class="update-top"><h3>${escapeHtml(release.version)} <span>· ${escapeHtml(release.codename)}</span></h3><span class="release-badge ${release.status}">${release.status === 'released' ? 'RELEASED' : release.status === 'in-progress' ? 'IN PROGRESS' : 'PLANNED'}</span><time>${escapeHtml(release.date)}</time></div><p>${escapeHtml(release.summary)}</p><ul>${items}</ul>`;
     releases.append(card);
   });
   ui.updatesList.append(releases);
@@ -329,10 +329,19 @@ async function loadLibrary() {
 }
 async function ensureDefaultLifeChangelog() {
   const existing = documents.find((doc) => doc.owner_id === currentUser.id && doc.title.toLowerCase() === 'my life changelog' && !doc.trashed_at);
-  if (existing) return;
-  let folder = folders.find((item) => item.created_by === currentUser.id && item.name === 'PERSONAL RECORDS');
+  if (existing) {
+    const ownFolder = folders.find((item) => item.created_by === currentUser.id && item.name.toUpperCase() === (currentMember?.display_name || currentUser.email?.split('@')[0] || 'PERSONAL').trim().toUpperCase());
+    if (ownFolder && existing.folder_id !== ownFolder.id) {
+      const { error } = await supabase.from('archive_documents').update({ folder_id: ownFolder.id }).eq('id', existing.id).eq('owner_id', currentUser.id);
+      if (error) throw new Error(`Could not place your starter document in your folder: ${error.message}`);
+      await loadLibrary();
+    }
+    return;
+  }
+  const memberFolderName = (currentMember?.display_name || currentUser.email?.split('@')[0] || 'PERSONAL').trim().toUpperCase();
+  let folder = folders.find((item) => item.created_by === currentUser.id && item.name.toUpperCase() === memberFolderName);
   if (!folder) {
-    const { data, error } = await supabase.from('archive_folders').insert({ name: 'PERSONAL RECORDS', created_by: currentUser.id }).select('*').single();
+    const { data, error } = await supabase.from('archive_folders').insert({ name: memberFolderName, created_by: currentUser.id }).select('*').single();
     if (error) throw new Error(`Could not create your starter folder: ${error.message}`);
     folder = data;
   }
@@ -887,10 +896,11 @@ function setupEvents() {
 
 async function boot() {
   if (!SUPABASE_URL || !SUPABASE_KEY) {
-    ui.configError.classList.remove('hidden'); ui.configError.textContent = 'Configuration missing: set the Supabase project URL and publishable key in config.js.'; return;
+    ui.appLoader?.classList.add('hidden'); ui.configError.classList.remove('hidden'); ui.configError.textContent = 'Configuration missing: set the Supabase project URL and publishable key in config.js.'; return;
   }
   supabase = createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true, lock: acquireAuthLock }, realtime: { params: { eventsPerSecond: 20 } } });
   setupEvents();
-  await initAuth();
+  try { await initAuth(); }
+  finally { ui.appLoader?.classList.add('hidden'); }
 }
-boot().catch((error) => { console.error(error); ui.configError.classList.remove('hidden'); ui.configError.textContent = `STARTUP ERROR: ${error.message || error}`; });
+boot().catch((error) => { console.error(error); ui.appLoader?.classList.add('hidden'); ui.configError.classList.remove('hidden'); ui.configError.textContent = `STARTUP ERROR: ${error.message || error}`; });
