@@ -15,7 +15,7 @@ const WEBSITE_RELEASES = [
   { version: 'v1.1.0', codename: 'Resilience', date: '30 Nov 2026', status: 'released', summary: 'Improved Realtime stability and session handling.', items: ['Serialized browser auth-lock handling.', 'Realtime token synchronization and cached document channels.'] },
   { version: 'v1.2.0', codename: 'Ledger', date: '1 Dec 2026', status: 'released', summary: 'Introduced named saves, revision browsing, and website release notes.', items: ['Named revision snapshots.', 'Revision comparison and restore-as-new-version workflow.', 'Dedicated UPDATES view.'] },
   { version: 'v1.3.0', codename: 'Nordic Pulse', date: 'CURRENT RELEASE', status: 'in-progress', summary: 'Polish the shared workspace and establish the permanent personal changelog experience.', items: ['Publish this permanent member-visible master roadmap.', 'Provision a MY LIFE CHANGELOG starter document for every member without replacing existing records.', 'Refine loading, navigation, and release presentation.'] },
-  { version: 'v1.4.0', codename: 'Vice & Pine', date: 'Planned', status: 'upcoming', summary: 'A more expressive workspace with personal visual identity and member communication.', items: ['Nordic Forest, Vice City, Midnight Terminal, Paper Archive, and Pure Black themes.', 'Font selection and editor appearance preferences.', 'WELL: private member chat with replies, reactions, and release links.'] },
+  { version: 'v1.4.0', codename: 'Vice & Pine', date: 'CURRENT DEVELOPMENT', status: 'in-progress', summary: 'Personalize the workspace with distinct visual themes and readable typography. WELL member communication follows as the next feature in this release.', items: ['Nordic Forest, Vice City, Midnight Terminal, Paper Archive, and Pure Black themes.', 'Font selection and adjustable interface text size, saved per member and per browser.', 'WELL: private member chat with replies, reactions, and release links — next in this release.'] },
   { version: 'v1.5.0', codename: 'Vault & Telemetry', date: 'Planned', status: 'upcoming', summary: 'Make the shared library and its activity easier to manage.', items: ['Folder and document multi-selection, bulk actions, move, restore, and permanent deletion safeguards.', 'Live ACTIVITY feed for document and release events.', 'Recently opened, favourites, sorting, and improved search.'] },
   { version: 'v1.6.0', codename: 'Sentinel', date: 'Planned', status: 'upcoming', summary: 'Prepare the shared workspace for more members without weakening ownership boundaries.', items: ['Member invitations and role-based permissions.', 'Clear author attribution and security/session management.', 'Read-all, write-own document access remains enforced.'] },
   { version: 'v1.7.0', codename: 'Muse', date: 'Planned', status: 'upcoming', summary: 'AI-assisted writing that understands personal change records.', items: ['Suggest Added, Changed, and Removed categories and Planning, Testing, Released, Stable, or Reverted statuses from natural-language writing.', 'Inline word and phrase completion accepted with Tab and dismissed with Escape.', 'AI release summaries, contradiction warnings, and slash commands.', 'Suggestions always require member approval; published releases are never silently rewritten.'] },
@@ -28,7 +28,7 @@ const WEBSITE_RELEASES = [
 
 const $ = (id) => document.getElementById(id);
 const ui = Object.fromEntries([
-  'appLoader','configError','authPanel','workspace','accountLine','accountLineTop','signOutBtn','authForm','email','password','authMessage','createAccountBtn','signInBtn',
+  'appLoader','settingsBtn','settingsPanel','closeSettingsBtn','themeSelect','fontSelect','fontSizeRange','fontSizeValue','configError','authPanel','workspace','accountLine','accountLineTop','signOutBtn','authForm','email','password','authMessage','createAccountBtn','signInBtn',
   'workspaceGrid','librarySidebar','trashPanel','folderList','folderCount','newFolderBtn','renameFolderBtn','deleteFolderBtn','documentCount','newDocumentBtn','documentSearch','documentList','trashViewBtn','trashCount','trashList',
   'welcomePanel','editorWorkspace','documentBreadcrumb','documentName','documentOwner','documentStatus','documentUpdated','moveFolderSelect','archiveDocumentBtn','trashDocumentBtn','readOnlyNotice','archivedNotice',
   'openReleaseComposerBtn','toggleHistoryBtn','releaseCount','docTitle','docBody','characterCount','draftState','releaseComposer','closeReleaseComposerBtn','releaseVersion','releaseTitle','releaseStatus','addReleaseItemBtn','releaseItemsEditor','releaseNotes','publishReleaseBtn',
@@ -80,6 +80,33 @@ let lastPresenceTrackAt = 0;
 let selectedView = 'home';
 const docStates = new Map();
 
+const APPEARANCE_DEFAULTS = { theme: 'nordic', font: 'inter', size: 100 };
+function appearanceStorageKey() { return `archive-appearance:${currentUser?.id || 'guest'}`; }
+function loadAppearance() {
+  let prefs = { ...APPEARANCE_DEFAULTS };
+  try { prefs = { ...prefs, ...JSON.parse(localStorage.getItem(appearanceStorageKey()) || '{}') }; } catch {}
+  applyAppearance(prefs, false);
+}
+function saveAppearance() {
+  const prefs = { theme: ui.themeSelect.value, font: ui.fontSelect.value, size: Number(ui.fontSizeRange.value) };
+  try { localStorage.setItem(appearanceStorageKey(), JSON.stringify(prefs)); } catch {}
+  applyAppearance(prefs, true);
+}
+function applyAppearance(prefs, syncControls = true) {
+  const root = document.documentElement;
+  root.dataset.theme = ['nordic','vice','terminal','paper','black'].includes(prefs.theme) ? prefs.theme : 'nordic';
+  const fonts = { inter: 'Inter, ui-sans-serif, system-ui, sans-serif', georgia: 'Georgia, serif', mono: 'ui-monospace, SFMono-Regular, Menlo, monospace', arial: 'Arial, sans-serif' };
+  root.style.setProperty('--sans', fonts[prefs.font] || fonts.inter);
+  root.style.setProperty('--user-font-scale', `${Math.min(125,Math.max(90,Number(prefs.size)||100))/100}`);
+  if (syncControls && ui.themeSelect) {
+    ui.themeSelect.value = root.dataset.theme;
+    ui.fontSelect.value = Object.hasOwn(fonts,prefs.font) ? prefs.font : 'inter';
+    ui.fontSizeRange.value = Math.min(125,Math.max(90,Number(prefs.size)||100));
+    ui.fontSizeValue.textContent = `${ui.fontSizeRange.value}%`;
+  }
+}
+function openSettings() { loadAppearance(); ui.settingsPanel.classList.remove('hidden'); ui.themeSelect.focus(); }
+function closeSettings() { ui.settingsPanel.classList.add('hidden'); ui.settingsBtn.focus(); }
 function setAuthMessage(message, kind = 'muted') { ui.authMessage.textContent = message; ui.authMessage.className = `small ${kind}`; }
 function setDraftState(message, kind = '') { ui.draftState.textContent = message; ui.draftState.className = `draft-state ${kind}`; }
 function formatDate(value) {
@@ -812,6 +839,7 @@ async function enterWorkspace(user) {
   membersById.set(user.id, currentMember.display_name || user.email || 'MEMBER');
   ui.accountLine.textContent = `SIGNED IN · ${currentMember.display_name || user.email}`;
   ui.accountLineTop.textContent = currentMember.display_name || user.email;
+  loadAppearance();
   ui.authPanel.classList.add('hidden');
   ui.workspace.classList.remove('hidden');
   await loadLibrary();
@@ -868,6 +896,13 @@ async function initAuth() {
 }
 
 function setupEvents() {
+  ui.settingsBtn.addEventListener('click', openSettings);
+  ui.closeSettingsBtn.addEventListener('click', closeSettings);
+  ui.settingsPanel.addEventListener('click', (event) => { if (event.target === ui.settingsPanel) closeSettings(); });
+  ui.themeSelect.addEventListener('change', saveAppearance);
+  ui.fontSelect.addEventListener('change', saveAppearance);
+  ui.fontSizeRange.addEventListener('input', () => { ui.fontSizeValue.textContent = `${ui.fontSizeRange.value}%`; saveAppearance(); });
+  document.addEventListener('keydown', (event) => { if (event.key === 'Escape' && !ui.settingsPanel.classList.contains('hidden')) closeSettings(); });
   ui.authForm.addEventListener('submit', async (event) => {
     event.preventDefault(); ui.signInBtn.disabled = true; setAuthMessage('Signing in…');
     const { error } = await supabase.auth.signInWithPassword({ email: ui.email.value.trim(), password: ui.password.value });
