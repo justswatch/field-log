@@ -100,7 +100,16 @@ function setView(view) {
   ui.librarySidebar.classList.remove('dimmed');
   ui.workspace.classList.toggle('home-view', view === 'home');
   ui.workspace.classList.toggle('updates-view', view === 'updates');
-  if (view === 'updates') renderUpdates();
+  if (view === 'updates') {
+    ui.workspace.style.display = 'block';
+    ui.workspace.style.width = '100%';
+    ui.workspace.style.gridTemplateColumns = 'minmax(0, 1fr)';
+    renderUpdates();
+  } else {
+    ui.workspace.style.display = '';
+    ui.workspace.style.width = '';
+    ui.workspace.style.gridTemplateColumns = '';
+  }
   if (view === 'trash') renderTrash();
 }
 
