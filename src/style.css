@@ -51,3 +51,14 @@
 .workspace-grid.updates-view .updates-list,.workspace-grid.updates-view .roadmap-releases{grid-template-columns:minmax(0,1fr)}
 .workspace-grid.updates-view .roadmap-intro{padding:24px}
 }
+
+/* Updates and home views are applied to the inner workspace grid */
+#workspaceGrid.updates-view{display:block!important;width:100%;min-width:0}
+#workspaceGrid.updates-view>.main-pane{width:100%!important;max-width:none!important;min-width:0!important;padding:34px clamp(24px,5vw,72px) 64px!important;overflow:visible}
+#workspaceGrid.updates-view #updatesPanel{width:100%!important;max-width:1100px!important;margin:0 auto!important}
+#workspaceGrid.updates-view #updatesList{display:block!important;width:100%!important;max-width:none!important}
+#workspaceGrid.updates-view .roadmap-intro{width:100%!important;max-width:none!important}
+#workspaceGrid.updates-view .roadmap-releases{display:grid!important;width:100%!important;grid-template-columns:repeat(2,minmax(0,1fr))!important;gap:16px!important}
+#workspaceGrid.updates-view .roadmap-card{width:100%!important;min-width:0!important}
+#workspaceGrid.home-view{grid-template-columns:minmax(0,1fr)!important}
+@media(max-width:760px){#workspaceGrid.updates-view .roadmap-releases{grid-template-columns:minmax(0,1fr)!important}#workspaceGrid.updates-view>.main-pane{padding:24px 16px 50px!important}}
