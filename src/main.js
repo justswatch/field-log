@@ -328,23 +328,40 @@ async function loadLibrary() {
   if (selectedFolderId && !folders.some((f) => f.id === selectedFolderId)) selectedFolderId = null;
 }
 async function ensureDefaultLifeChangelog() {
-  const existing = documents.find((doc) => doc.owner_id === currentUser.id && doc.title.toLowerCase() === 'my life changelog' && !doc.trashed_at);
-  if (existing) {
-    const ownFolder = folders.find((item) => item.created_by === currentUser.id && item.name.toUpperCase() === (currentMember?.display_name || currentUser.email?.split('@')[0] || 'PERSONAL').trim().toUpperCase());
-    if (ownFolder && existing.folder_id !== ownFolder.id) {
-      const { error } = await supabase.from('archive_documents').update({ folder_id: ownFolder.id }).eq('id', existing.id).eq('owner_id', currentUser.id);
-      if (error) throw new Error(`Could not place your starter document in your folder: ${error.message}`);
-      await loadLibrary();
-    }
-    return;
-  }
   const memberFolderName = (currentMember?.display_name || currentUser.email?.split('@')[0] || 'PERSONAL').trim().toUpperCase();
   let folder = folders.find((item) => item.created_by === currentUser.id && item.name.toUpperCase() === memberFolderName);
   if (!folder) {
     const { data, error } = await supabase.from('archive_folders').insert({ name: memberFolderName, created_by: currentUser.id }).select('*').single();
     if (error) throw new Error(`Could not create your starter folder: ${error.message}`);
     folder = data;
+    folders = [...folders, folder];
   }
+
+  // Adopt a member's pre-existing name-titled record instead of creating a duplicate.
+  // Its Yjs updates and release history remain untouched.
+  let existing = documents.find((doc) => doc.owner_id === currentUser.id && doc.title.toLowerCase() === 'my life changelog' && !doc.trashed_at);
+  if (!existing) {
+    const legacy = documents.find((doc) => doc.owner_id === currentUser.id && doc.title.trim().toUpperCase() === memberFolderName && !doc.trashed_at);
+    if (legacy) {
+      const { error } = await supabase.from('archive_documents').update({
+        title: 'MY LIFE CHANGELOG',
+        display_name: 'MY LIFE CHANGELOG',
+        folder_id: folder.id,
+        updated_at: new Date().toISOString(),
+      }).eq('id', legacy.id).eq('owner_id', currentUser.id);
+      if (error) throw new Error(`Could not convert your existing record into MY LIFE CHANGELOG: ${error.message}`);
+      await loadLibrary();
+      return;
+    }
+  } else {
+    if (existing.folder_id !== folder.id) {
+      const { error } = await supabase.from('archive_documents').update({ folder_id: folder.id, updated_at: new Date().toISOString() }).eq('id', existing.id).eq('owner_id', currentUser.id);
+      if (error) throw new Error(`Could not place your starter document in your folder: ${error.message}`);
+      await loadLibrary();
+    }
+    return;
+  }
+
   const template = [
     '# MY LIFE CHANGELOG',
     '',
@@ -379,7 +396,7 @@ async function ensureDefaultLifeChangelog() {
     '---',
     '',
     '*This is a starter template. Replace or expand it with your own record; nothing is pre-filled as a claim about your habits.*',
-  ].join('\n');
+  ].join('\\n');
   const { data: created, error } = await supabase.from('archive_documents').insert({
     title: 'MY LIFE CHANGELOG', display_name: 'MY LIFE CHANGELOG',
     owner_id: currentUser.id, folder_id: folder.id, status: 'active',
@@ -391,7 +408,10 @@ async function ensureDefaultLifeChangelog() {
   const encoded = bytesToBase64(Y.encodeStateAsUpdate(starter));
   const { error: updateError } = await supabase.from('archive_doc_updates').insert({ document_id: created.id, update_data: encoded });
   starter.destroy();
-  if (updateError) console.error('Starter document created, but its template could not be seeded:', updateError);
+  if (updateError) {
+    await supabase.from('archive_documents').delete().eq('id', created.id).eq('owner_id', currentUser.id);
+    throw new Error(`Your starter document could not be initialized safely: ${updateError.message}`);
+  }
   await loadLibrary();
 }
 function renderFolders() {
