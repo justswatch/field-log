@@ -29,7 +29,7 @@ const WEBSITE_RELEASES = [
 const $ = (id) => document.getElementById(id);
 const ui = Object.fromEntries([
   'appLoader','settingsBtn','settingsPanel','closeSettingsBtn','themeSelect','fontSelect','fontSizeRange','fontSizeValue','configError','authPanel','workspace','accountLine','accountLineTop','signOutBtn','authForm','email','password','authMessage','createAccountBtn','signInBtn',
-  'workspaceGrid','librarySidebar','trashPanel','folderList','folderCount','newFolderBtn','renameFolderBtn','deleteFolderBtn','documentCount','newDocumentBtn','documentSearch','documentList','trashViewBtn','trashCount','trashList',
+  'workspaceGrid','librarySidebar','trashPanel','folderList','folderCount','newFolderBtn','renameFolderBtn','deleteFolderBtn','documentCount','newDocumentBtn','documentSearch','documentList','folderSelectionToolbar','bulkSelectionSummary','bulkTrashDocsBtn','bulkDeleteFoldersBtn','bulkClearSelectionBtn','trashViewBtn','trashCount','trashList',
   'welcomePanel','editorWorkspace','documentBreadcrumb','documentName','documentOwner','documentStatus','documentUpdated','moveFolderSelect','archiveDocumentBtn','trashDocumentBtn','readOnlyNotice','archivedNotice',
   'openReleaseComposerBtn','toggleHistoryBtn','releaseCount','docTitle','docBody','characterCount','draftState','releaseComposer','closeReleaseComposerBtn','releaseVersion','releaseTitle','releaseStatus','addReleaseItemBtn','releaseItemsEditor','releaseNotes','publishReleaseBtn',
   'historyPanel','historyList','deleteAllReleasesBtn','closeHistoryBtn','revisionPreview','updatesPanel','updatesList','wellPanel','wellMessages','wellForm','wellInput','wellSendBtn','wellReplying','wellReplyingText','wellCancelReply','wellShareDocument','wellShareBtn','presenceSummary','presenceMembers'
@@ -64,6 +64,8 @@ let membersById = new Map();
 let folders = [];
 let documents = [];
 let selectedFolderId = null;
+const selectedDocumentIds = new Set();
+const selectedFolderIds = new Set();
 let activeDocumentId = null;
 let activeDocument = null;
 let active = null;
@@ -534,36 +536,109 @@ async function ensureDefaultLifeChangelog() {
   }
   await loadLibrary();
 }
+function updateBulkSelectionBar() {
+  const ownedDocs = [...selectedDocumentIds].filter((id) => documents.some((doc) => doc.id === id && doc.owner_id === currentUser?.id && !doc.trashed_at));
+  const ownedFolders = [...selectedFolderIds].filter((id) => folders.some((folder) => folder.id === id && folder.created_by === currentUser?.id));
+  const total = ownedDocs.length + ownedFolders.length;
+  ui.folderSelectionToolbar.classList.toggle('hidden', total === 0);
+  ui.bulkSelectionSummary.textContent = `${total} SELECTED · ${ownedDocs.length} DOCS · ${ownedFolders.length} FOLDERS`;
+  ui.bulkTrashDocsBtn.disabled = ownedDocs.length === 0;
+  ui.bulkDeleteFoldersBtn.disabled = ownedFolders.length === 0;
+}
+function clearBulkSelection() {
+  selectedDocumentIds.clear();
+  selectedFolderIds.clear();
+  renderFolders();
+  renderDocumentList();
+}
 function renderFolders() {
   ui.folderList.innerHTML = '';
   ui.folderCount.textContent = folders.length;
   folders.forEach((folder) => {
     const count = documents.filter((d) => d.folder_id === folder.id && !d.trashed_at).length;
+    const row = document.createElement('div');
+    row.className = `folder-row ${selectedFolderId === folder.id ? 'selected' : ''}`;
+    const checkbox = document.createElement('input');
+    checkbox.type = 'checkbox'; checkbox.className = 'bulk-select-checkbox';
+    checkbox.checked = selectedFolderIds.has(folder.id);
+    checkbox.disabled = folder.created_by !== currentUser?.id;
+    checkbox.setAttribute('aria-label', `Select folder ${folder.name} for bulk deletion`);
+    checkbox.addEventListener('change', () => { checkbox.checked ? selectedFolderIds.add(folder.id) : selectedFolderIds.delete(folder.id); updateBulkSelectionBar(); });
     const button = document.createElement('button');
-    button.className = `folder-row ${selectedFolderId === folder.id ? 'selected' : ''}`;
+    button.type = 'button'; button.className = 'folder-open-button';
     button.innerHTML = `<span class="folder-icon">▰</span><span>${escapeHtml(folder.name)}</span><small>${count}</small>`;
     button.addEventListener('click', () => { selectedFolderId = folder.id; renderFolders(); renderDocumentList(); ui.newDocumentBtn.disabled = false; });
-    ui.folderList.append(button);
+    row.append(checkbox, button);
+    ui.folderList.append(row);
   });
-  const hasFolder = !!folders.length;
   ui.renameFolderBtn.disabled = !selectedFolderId;
   ui.deleteFolderBtn.disabled = !selectedFolderId;
   ui.newDocumentBtn.disabled = !selectedFolderId;
+  updateBulkSelectionBar();
 }
 function renderDocumentList() {
   const query = ui.documentSearch.value.trim().toLowerCase();
   const list = documents.filter((doc) => !doc.trashed_at && doc.folder_id === selectedFolderId && (!query || doc.title.toLowerCase().includes(query)));
   ui.documentCount.textContent = list.length;
   ui.documentList.innerHTML = '';
-  if (!selectedFolderId) { ui.documentList.innerHTML = '<div class="empty-state">Create or select a folder.</div>'; return; }
-  if (!list.length) { ui.documentList.innerHTML = '<div class="empty-state">No documents here yet.</div>'; return; }
+  if (!selectedFolderId) { ui.documentList.innerHTML = '<div class="empty-state">Create or select a folder.</div>'; updateBulkSelectionBar(); return; }
+  if (!list.length) { ui.documentList.innerHTML = '<div class="empty-state">No documents here yet.</div>'; updateBulkSelectionBar(); return; }
   list.forEach((doc) => {
+    const row = document.createElement('div');
+    row.className = `document-row ${activeDocumentId === doc.id ? 'selected' : ''}`;
+    const checkbox = document.createElement('input');
+    checkbox.type = 'checkbox'; checkbox.className = 'bulk-select-checkbox';
+    checkbox.checked = selectedDocumentIds.has(doc.id);
+    checkbox.disabled = doc.owner_id !== currentUser?.id;
+    checkbox.setAttribute('aria-label', `Select document ${doc.title} for Trash`);
+    checkbox.addEventListener('change', () => { checkbox.checked ? selectedDocumentIds.add(doc.id) : selectedDocumentIds.delete(doc.id); updateBulkSelectionBar(); });
     const button = document.createElement('button');
-    button.className = `document-row ${activeDocumentId === doc.id ? 'selected' : ''}`;
+    button.type = 'button'; button.className = 'document-open-button';
     button.innerHTML = `<span class="document-icon">▤</span><span class="document-row-copy"><strong>${escapeHtml(doc.title)}</strong><small>${escapeHtml(memberName(doc.owner_id))}${doc.status === 'archived' ? ' · ARCHIVED' : ''}</small></span>`;
     button.addEventListener('click', () => openDocument(doc.id));
-    ui.documentList.append(button);
+    row.append(checkbox, button);
+    ui.documentList.append(row);
   });
+  updateBulkSelectionBar();
+}
+async function bulkMoveDocumentsToTrash() {
+  const selected = [...selectedDocumentIds].map((id) => documents.find((doc) => doc.id === id)).filter((doc) => doc && doc.owner_id === currentUser?.id && !doc.trashed_at);
+  if (!selected.length) return;
+  if (!confirm(`Move ${selected.length} selected document(s) to Trash? You can restore them later.`)) return;
+  for (const doc of selected) {
+    const state = docStates.get(doc.id);
+    if (state && !await flushUpdates(state)) { alert(`The latest edits in “${doc.title}” have not synced. No documents were moved to Trash.`); return; }
+  }
+  const ids = selected.map((doc) => doc.id);
+  const now = new Date().toISOString();
+  const { data, error } = await supabase.from('archive_documents').update({ trashed_at: now, updated_at: now }).in('id', ids).eq('owner_id', currentUser.id).is('trashed_at', null).select('id');
+  if (error) { alert(`Could not move selected documents to Trash: ${error.message}`); return; }
+  const moved = new Set((data || []).map((row) => row.id));
+  if (activeDocumentId && moved.has(activeDocumentId)) {
+    activeDocument = null; activeDocumentId = null; active = null; viewingRevision = null;
+    ui.editorWorkspace.classList.add('hidden'); ui.welcomePanel.classList.remove('hidden');
+  }
+  moved.forEach((id) => { const state = docStates.get(id); if (state?.channel) supabase.removeChannel(state.channel); if (state) { state.ydoc.destroy(); docStates.delete(id); } });
+  clearBulkSelection();
+  await loadLibrary();
+  setView('library');
+  if (moved.size !== ids.length) alert(`${moved.size} of ${ids.length} documents were moved. Items you do not own or that changed state were left untouched.`);
+}
+async function bulkDeleteEmptyFolders() {
+  const selected = [...selectedFolderIds].map((id) => folders.find((folder) => folder.id === id)).filter((folder) => folder && folder.created_by === currentUser?.id);
+  if (!selected.length) return;
+  const empty = selected.filter((folder) => !documents.some((doc) => doc.folder_id === folder.id));
+  const blocked = selected.length - empty.length;
+  if (!empty.length) { alert('None of the selected folders are empty. Move or remove their documents before deleting the folders.'); return; }
+  if (!confirm(`Permanently delete ${empty.length} empty folder(s)?${blocked ? ` ${blocked} non-empty folder(s) will be kept.` : ''}`)) return;
+  const ids = empty.map((folder) => folder.id);
+  const { data, error } = await supabase.from('archive_folders').delete().in('id', ids).eq('created_by', currentUser.id).select('id');
+  if (error) { alert(`Could not delete selected folders: ${error.message}`); return; }
+  const deleted = new Set((data || []).map((row) => row.id));
+  if (selectedFolderId && deleted.has(selectedFolderId)) selectedFolderId = null;
+  clearBulkSelection();
+  await loadLibrary();
+  if (blocked || deleted.size !== empty.length) alert(`${deleted.size} empty folders deleted. Non-empty folders and folders you do not own were kept.`);
 }
 function renderTrash() {
   if (!ui.trashList) return;
@@ -1028,6 +1103,9 @@ function setupEvents() {
   ui.newFolderBtn.addEventListener('click', createFolder);
   ui.renameFolderBtn.addEventListener('click', renameFolder);
   ui.deleteFolderBtn.addEventListener('click', deleteFolder);
+  ui.bulkTrashDocsBtn.addEventListener('click', bulkMoveDocumentsToTrash);
+  ui.bulkDeleteFoldersBtn.addEventListener('click', bulkDeleteEmptyFolders);
+  ui.bulkClearSelectionBtn.addEventListener('click', clearBulkSelection);
   ui.newDocumentBtn.addEventListener('click', createDocument);
   ui.documentSearch.addEventListener('input', renderDocumentList);
   ui.trashViewBtn.addEventListener('click', () => setView('trash'));
